@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0](https://github.com/JoseValencia125/agents-pixel-dungeon/compare/v2.5.3...v2.6.0) (2026-12-07)
+
+
+### Added
+
+* **rooms:** "Restart" in a Claude room's menu reopens it on the same conversation ([46ce204](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/46ce204a0b10fa209ce4e9ea78077aea8b3ff52d))
+* **rooms:** Restart reopens a Claude agent on the same conversation ([631be94](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/631be94a3698e1467778fb9dce9c8530609228b0))
+
+
+### Fixed
+
+* **rooms:** a job left on the usage limit weeks ago no longer marks its agent as limited ([c9630c0](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/c9630c0aa44513c041893607b10d8864434484b7))
+* **rooms:** a job left on the usage limit weeks ago no longer marks its agent as limited ([9f699c6](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/9f699c66fe33ab17393d216d21f347a6a7fca41f))
+
 ## [2.5.3](https://github.com/JoseValencia125/agents-pixel-dungeon/compare/v2.5.2...v2.5.3) (2026-11-24)
 
 
