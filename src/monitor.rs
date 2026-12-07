@@ -713,6 +713,52 @@ impl Monitor {
         rx
     }
 
+    /// Restart a Claude Code agent in its own pane, on the same conversation:
+    /// /exit (esc first if it is busy), then, once the pane is back at its
+    /// shell, `herdr agent start` with the flags it ran with and `--resume`
+    /// of its session (`--continue` when it has none). It picks up what
+    /// changed on disk meanwhile: settings, hooks, MCP servers, a new version.
+    pub fn restart(&self, agent: &Agent) -> Receiver<Option<String>> {
+        let (tx, rx) = channel();
+        let (session, demo, pane) = (self.session.clone(), self.demo, agent.id.clone());
+        let busy = agent.status == "working" || agent.status == "blocked";
+        let resume = agent.session.clone().filter(|s| !s.contains('/') && !s.contains('\\'));
+        let label = std::path::Path::new(&agent.cwd).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+        let wake = self.wake.clone();
+        std::thread::spawn(move || {
+            if demo { let _ = tx.send(None); return; }
+            let failure = (|| -> Option<String> {
+                let rejected = || Some(tr("Herdr rechazó la acción. Revisa el panel del agente."));
+                // Its flags, read while it still runs.
+                let flags = pane_argv(&session, &pane, "claude").map(|argv| crate::herdr::resume_flags(&argv)).unwrap_or_default();
+                if busy {
+                    if run_herdr(&["agent", "send-keys", &pane, "esc"], &session, Duration::from_secs(6)).is_err() { return rejected(); }
+                    std::thread::sleep(Duration::from_millis(600));
+                }
+                for args in [["pane", "send-text", &pane, "/exit"], ["pane", "send-keys", &pane, "enter"]] {
+                    if run_herdr(&args, &session, Duration::from_secs(6)).is_err() { return rejected(); }
+                }
+                // Gone once no process in the pane is Claude (its helpers, as
+                // caffeinate, may still be listed first); the start below waits for the shell.
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while pane_argv(&session, &pane, "claude").is_some() {
+                    if Instant::now() > deadline { return Some(tr("Claude no salió a tiempo; no se volvió a abrir.")); }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                let mut args = flags;
+                match &resume { Some(id) => args.extend(["--resume".to_string(), id.clone()]), None => args.push("--continue".to_string()) }
+                match start_agent_with(&session, &crate::herdr::agent_name("claude", &label), "claude", &pane, &args) {
+                    Ok(_) => None,
+                    Err(e) if e.code() == Some("agent_not_ready") => None,
+                    Err(e) => Some(trf("Claude salió, pero no volvió a abrir: {}", &[&e.text()])),
+                }
+            })();
+            let _ = tx.send(failure);
+            wake();
+        });
+        rx
+    }
+
     /// Close an agent `closing::check` found safe to close: /exit, then,
     /// once its pane is back at the shell, its worktree and local branch go,
     /// and the shell leaves the folder that no longer exists.
@@ -978,6 +1024,16 @@ fn pane_process(session: &str, pane: &str) -> Option<String> {
     v["result"]["process_info"]["foreground_processes"][0]["name"].as_str().map(str::to_string)
 }
 
+/// The command line of the pane's process that runs `harness`.
+fn pane_argv(session: &str, pane: &str, harness: &str) -> Option<Vec<String>> {
+    let out = run_herdr(&["pane", "process-info", "--pane", pane], session, Duration::from_secs(3)).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&out).ok()?;
+    v["result"]["process_info"]["foreground_processes"].as_array()?.iter().find_map(|p| {
+        let argv: Vec<String> = p["argv"].as_array()?.iter().filter_map(|a| a.as_str().map(str::to_string)).collect();
+        (crate::standalone::identify(&argv) == Some(harness)).then_some(argv)
+    })
+}
+
 fn pane_screen(session: &str, pane: &str) -> String {
     run_herdr(&["pane", "read", pane, "--source", "visible", "--format", "text"], session, Duration::from_secs(3)).map(|out| String::from_utf8_lossy(&out).into_owned()).unwrap_or_default()
 }
@@ -992,11 +1048,17 @@ fn pane_screen(session: &str, pane: &str) -> String {
 /// `herdr agent start … -- <args>` forwards <args> to the harness's own
 /// command, so full-permission flags (kiro: --trust-all-tools) ride along.
 fn start_agent(session: &str, name: &str, kind: &str, pane: &str, trust_all: bool) -> Result<Vec<u8>, MonitorError> {
+    let extra: Vec<String> = if trust_all { crate::herdr::trust_all_args(kind).iter().map(|a| a.to_string()).collect() } else { vec![] };
+    start_agent_with(session, name, kind, pane, &extra)
+}
+
+/// `start_agent` with the harness's own arguments given as they are.
+fn start_agent_with(session: &str, name: &str, kind: &str, pane: &str, extra: &[String]) -> Result<Vec<u8>, MonitorError> {
     let mut args: Vec<&str> = vec!["agent", "start", name, "--kind", kind, "--pane", pane, "--timeout", "60000"];
-    let extra = if trust_all { crate::herdr::trust_all_args(kind) } else { &[] };
+    let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
     if !extra.is_empty() {
         args.push("--");
-        args.extend_from_slice(extra);
+        args.extend_from_slice(&extra);
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -1022,6 +1084,22 @@ fn prompt_failure(session: &str, target: &str, text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real restart (`HPD_RESTART=<herdr session>:<pane>`, e.g. a lab session's): prints the result.
+    #[test]
+    #[ignore]
+    fn restart_a_real_claude() {
+        let Ok(target) = std::env::var("HPD_RESTART") else { return };
+        let (session, pane) = target.split_once(':').unwrap();
+        let out = run_herdr(&["agent", "list"], session, Duration::from_secs(5)).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
+        let row = v["result"]["agents"].as_array().unwrap().iter().find(|a| a["pane_id"] == pane).unwrap().clone();
+        let mut agent = Agent::new(pane, "claude", row["agent_status"].as_str().unwrap(), "lab", "", row["cwd"].as_str().unwrap());
+        agent.session = row["agent_session"]["value"].as_str().map(str::to_string);
+        let monitor = Monitor::new(session.into(), StatusFilter::All);
+        let result = monitor.restart(&agent).recv_timeout(Duration::from_secs(120));
+        eprintln!("restart: {result:?}; before {:?}", agent.session);
+    }
 
     #[test]
     fn an_agent_in_guild_mode_takes_the_crew_and_the_guilds_own_room_goes() {

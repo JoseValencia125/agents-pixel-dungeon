@@ -262,6 +262,8 @@ struct App {
     terminals: terminal::Terminals,
     /// An agent being closed safely: its name, and how removing its worktree went.
     closing: Option<(String, std::sync::mpsc::Receiver<Option<String>>)>,
+    /// A restart under way: the room's name and its result.
+    restarting: Option<(String, std::sync::mpsc::Receiver<Option<String>>)>,
     /// The chat's ⏻ asked to close this agent safely (checked after the frame's panels).
     safe_close_asked: Option<String>,
     /// Full screen's calls to action already answered: the state each agent
@@ -313,6 +315,7 @@ impl App {
             monitor,
             terminals: terminal::Terminals::default(),
             closing: None,
+            restarting: None,
             safe_close_asked: None,
             calls_seen: Default::default(),
             room_opened: false,
@@ -797,6 +800,22 @@ impl App {
         }
     }
 
+    /// Restart a Claude agent on its session; one that is working is asked
+    /// about first, since its turn is cut.
+    fn restart(&mut self, id: &str) {
+        let Some(agent) = self.monitor.agents.iter().find(|a| a.id == id).cloned() else { return };
+        if agent.status == "working" || agent.status == "blocked" {
+            let answer = rfd::MessageDialog::new()
+                .set_title(trf("¿Reiniciar {}?", &[&agent.project]))
+                .set_description(tr("Está trabajando: se interrumpe lo que hace. Vuelve a abrir en la misma conversación."))
+                .set_level(rfd::MessageLevel::Warning)
+                .set_buttons(rfd::MessageButtons::OkCancelCustom(tr("Reiniciar"), tr("Cancelar")))
+                .show();
+            if !(matches!(&answer, rfd::MessageDialogResult::Ok) || matches!(&answer, rfd::MessageDialogResult::Custom(l) if *l == tr("Reiniciar"))) { return; }
+        }
+        self.restarting = Some((agent.project.clone(), self.monitor.restart(&agent)));
+    }
+
     /// Ask before typing /exit into an agent's chat.
     fn confirm_finish(&mut self, id: &str) {
         let Some(agent) = self.monitor.agents.iter().find(|a| a.id == id).cloned() else { return };
@@ -1128,6 +1147,7 @@ impl eframe::App for App {
                 needs_fit = true;
             }
             if let Some(id) = response.finish { self.confirm_finish(&id); }
+            if let Some(id) = response.restart { self.restart(&id); }
             if let Some(id) = response.close_safely { self.confirm_safe_close(&id); }
             if let Some(id) = response.terminal { self.open_terminal_for(ctx, Some(&id)); }
             if let Some((emblem, repo_name, demo)) = response.edit_emblem.and_then(|id| self.scene.emblem_of(&id)) {
@@ -1302,6 +1322,18 @@ impl eframe::App for App {
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(300)),
                 Err(_) => self.closing = None,
+            }
+        }
+        if let Some((name, rx)) = &self.restarting {
+            match rx.try_recv() {
+                Ok(failure) => {
+                    if let Some(failure) = failure {
+                        rfd::MessageDialog::new().set_title(trf("No se pudo reiniciar {}", &[name])).set_description(failure).set_level(rfd::MessageLevel::Error).set_buttons(rfd::MessageButtons::Ok).show();
+                    }
+                    self.restarting = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(300)),
+                Err(_) => self.restarting = None,
             }
         }
         if let Some(editor) = &mut self.codex_settings {

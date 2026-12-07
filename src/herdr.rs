@@ -992,6 +992,27 @@ pub fn installed_kinds() -> Vec<&'static str> {
 /// A unique, readable Herdr agent name: kind, folder and a short suffix,
 /// within what Herdr takes (lowercase ASCII letters, digits, '-' and '_',
 /// 32 characters at most).
+/// The flags a Claude Code command line ran with, to start it again on
+/// its session: what comes after the `claude` executable (or the script
+/// `node` runs), without the session it was told to open (`--resume`,
+/// `--continue`, `--session-id`, `--fork-session`) nor a prompt given as
+/// an argument.
+pub fn resume_flags(argv: &[String]) -> Vec<String> {
+    let start = (0..argv.len().min(3)).find(|&i| crate::standalone::identify(&argv[i..]) == Some("claude")).map(|i| i + 1).unwrap_or(argv.len());
+    let mut out = vec![];
+    let mut args = argv[start..].iter().peekable();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = arg.split_once('=').map(|(f, _)| (f, true)).unwrap_or((arg.as_str(), false));
+        match flag {
+            "--resume" | "-r" | "--session-id" => { if !inline && args.peek().is_some_and(|v| !v.starts_with('-')) { args.next(); } }
+            "--continue" | "-c" | "--fork-session" => {}
+            _ if !arg.starts_with('-') && out.last().is_none_or(|f: &String| !f.starts_with('-') || f.contains('=')) => {}
+            _ => out.push(arg.clone()),
+        }
+    }
+    out
+}
+
 pub fn agent_name(kind: &str, folder: &str) -> String {
     let slug: String = folder.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     let room = 32usize.saturating_sub(kind.len() + 6);
