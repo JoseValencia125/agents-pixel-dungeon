@@ -178,6 +178,10 @@ pub fn run() {
     assert_eq!((crate::ui::prompt_line(&quoted), crate::ui::picker_open(&quoted)), (Some(4), false), "Text quoting a picker's footer was taken for a picker");
     let kiro = crate::ansi::parse(&format!("› /model\nSelect model:   type to search\n\n❯ auto                 1.00x credits    Models chosen by task [active]\n  claude-opus-5.5      2.00x credits    Claude Opus 5.5\n(+13 more)\n{rule}\n Settings for selected model: auto      tab to switch panels\n{rule}\n esc to close · ↑↓ to navigate · ↵ to select · tab to switch panels"));
     assert_eq!((crate::ui::prompt_line(&kiro), crate::ui::picker_open(&kiro)), (None, true), "Kiro's /model picker was taken for a prompt");
+    let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(crate::herdr::resume_flags(&argv(&["claude", "--dangerously-skip-permissions", "--model", "opus", "--resume", "abc", "-c", "--session-id=x"])), argv(&["--dangerously-skip-permissions", "--model", "opus"]), "Restart keeps the flags, not the session");
+    assert_eq!(crate::herdr::resume_flags(&argv(&["node", "/usr/local/bin/claude", "--permission-mode", "plan", "fix the build"])), argv(&["--permission-mode", "plan"]), "A prompt given as an argument is not sent again");
+    assert!(crate::herdr::resume_flags(&argv(&["/Users/me/.local/share/claude/versions/2.1.295"])).is_empty(), "A bare claude has no flags");
     let hooks = crate::ansi::parse(&format!("❯ /hooks\n{rule}\n  Hooks\n  4 hooks on 3 events\n\n❯ PreToolUse  before tool execution\n  PostToolUse  after tool execution\n  All events\n\n  ↑/↓ to navigate · Enter to view · Esc to close"));
     assert_eq!((crate::ui::prompt_line(&hooks), crate::ui::picker_open(&hooks)), (None, true), "Claude's /hooks picker (↑/↓ in its footer) was taken for a prompt");
     // A new shell that asks something first eats the agent's command.
