@@ -498,24 +498,32 @@ pub fn background_jobs(within: Duration, live: Option<HashSet<String>>) -> HashM
         if let Some(live) = &live { if !live.contains(&id) { continue; } }
         let Ok(data) = std::fs::read(dir.path().join("state.json")) else { continue };
         let Ok(job) = serde_json::from_slice::<Value>(&data) else { continue };
-        let (Some(state), Some(cwd)) = (str_of(&job, "state"), str_of(&job, "originCwd").or_else(|| str_of(&job, "cwd"))) else { continue };
-        let Some(updated) = str_of(&job, "updatedAt").and_then(parse_iso8601) else { continue };
-        let needs = str_of(&job, "needs").filter(|n| !n.trim().is_empty()).map(str::to_string);
-        let transcript = str_of(&job, "linkScanPath").map(str::to_string);
-        let mut state = job_state(state, str_of(&job, "tempo"), needs.is_some());
-        let mut resets = None;
-        // A job stopped by the usage limit is trapped until it resets; once
-        // that time has passed it waits for a retry, which is a question again.
-        let said = [needs.as_deref(), str_of(&job, "detail")].into_iter().flatten().find(|t| is_limit_text(t)).map(str::to_string);
-        if let (true, Some(said)) = (state == "blocked", said) {
-            resets = transcript.as_deref().and_then(transcript_limit).flatten().or_else(|| resets_from_text(&said, chrono::Local::now()));
-            if resets.map(|r| r > unix_now()).unwrap_or(true) { state = "limited".into(); }
-        }
+        let Some((cwd, job)) = read_job(&job) else { continue };
         // A limit can last hours without the job writing anything: keep it until it resets.
-        if updated <= cutoff && !(state == "limited" && resets.is_some()) { continue; }
-        by_cwd.entry(cwd.to_string()).or_default().push(BackgroundJob { state, needs, transcript, updated, resets });
+        if job.updated <= cutoff && !(job.state == "limited" && job.resets.is_some()) { continue; }
+        by_cwd.entry(cwd).or_default().push(job);
     }
     by_cwd
+}
+
+/// A job's folder and state from its state.json.
+pub fn read_job(job: &Value) -> Option<(String, BackgroundJob)> {
+    let (state, cwd) = (str_of(job, "state")?, str_of(job, "originCwd").or_else(|| str_of(job, "cwd"))?);
+    let updated = str_of(job, "updatedAt").and_then(parse_iso8601)?;
+    let needs = str_of(job, "needs").filter(|n| !n.trim().is_empty()).map(str::to_string);
+    let transcript = str_of(job, "linkScanPath").map(str::to_string);
+    let mut state = job_state(state, str_of(job, "tempo"), needs.is_some());
+    let mut resets = None;
+    // A job stopped by the usage limit is trapped until it resets; once
+    // that time has passed it waits for a retry, which is a question again.
+    // "resets 2:20pm" is a time of the day it was written, not of today:
+    // a job left so weeks ago would otherwise be trapped every day.
+    let said = [needs.as_deref(), str_of(job, "detail")].into_iter().flatten().find(|t| is_limit_text(t)).map(str::to_string);
+    if let (true, Some(said)) = (state == "blocked", said) {
+        resets = transcript.as_deref().and_then(transcript_limit).flatten().or_else(|| resets_from_text(&said, chrono::DateTime::<chrono::Local>::from(updated)));
+        if resets.map(|r| r > unix_now()).unwrap_or(true) { state = "limited".into(); }
+    }
+    Some((cwd.to_string(), BackgroundJob { state, needs, transcript, updated, resets }))
 }
 
 pub fn unix_now() -> i64 {
@@ -586,7 +594,11 @@ pub fn limit_in_tail(tail: &str) -> Option<Option<i64>> {
                 // the past is dropped by `session_limit`.
                 if str_of(&row, "error") != Some("rate_limit") && !(api_error && is_limit_text(&text)) { continue; }
                 let resets = row.get("quotaLimits").and_then(|q| q.get("resetsAt")).and_then(Value::as_i64)
-                    .or_else(|| resets_from_text(&text, chrono::Local::now()));
+                    .or_else(|| {
+                        // The time of day is the one the refusal was written on.
+                        let written = str_of(&row, "timestamp").and_then(parse_iso8601).map(chrono::DateTime::<chrono::Local>::from).unwrap_or_else(chrono::Local::now);
+                        resets_from_text(&text, written)
+                    });
                 return Some(resets);
             }
             // A tool result is the agent's own turn, not you moving on; keep

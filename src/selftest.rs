@@ -520,6 +520,9 @@ pub fn run() {
     assert_eq!(resets_from_text("You've hit your session limit · resets 2:20pm (America/Santiago)", noon), Some(noon.timestamp() + 2 * 3600 + 20 * 60));
     assert_eq!(resets_from_text("resets 11am", noon), Some(noon.timestamp() + 23 * 3600), "A past time means tomorrow");
     assert!(resets_from_text("resets soon", noon).is_none() && resets_from_text("no time here", noon).is_none());
+    // A job left on the limit weeks ago: its "resets 2:20pm" was that day's, long past.
+    let stale: serde_json::Value = serde_json::from_str(r#"{"state":"blocked","tempo":"blocked","originCwd":"/a","updatedAt":"2026-10-09T15:48:46.695Z","needs":"rate limited — wait and retry · You've hit your session limit · resets 2:20pm (America/Santiago)"}"#).unwrap();
+    assert_eq!(read_job(&stale).map(|(_, j)| (j.state, j.resets.is_some_and(|r| r < unix_now()))), Some(("blocked".to_string(), true)), "A limit from weeks ago traps the job forever");
     let trapped = |state: &str, resets| BackgroundJob { state: state.into(), needs: Some("rate limited".into()), transcript: None, updated: SystemTime::now(), resets };
     let caged = agent("l", "claude", "blocked", "p", "", "~").with_jobs(&[trapped("limited", Some(5000)), trapped("limited", Some(4000))]);
     assert!(caged.status == "limited" && caged.limit_resets == Some(4000) && caged.limit_left(3000) == Some(1000) && caged.limit_left(9000) == Some(0));
