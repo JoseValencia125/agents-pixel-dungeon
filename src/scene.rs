@@ -19,6 +19,8 @@ pub const ROW_H: f32 = 158.0 + HEADER + FOOTER; // room art 100 px at 1.5 pt/px 
 pub const ROW_W: f32 = 220.0; // room art 144 px at 1.5 pt/px + 4 pt frame
 pub const HERO: f32 = 32.0; // 16 px sprite at 2 pt/px
 pub const GAP: f32 = 6.0;
+/// A collapsed room: only its band, with the cell's margins above and below.
+pub const COLLAPSED_H: f32 = 8.0 + HEADER;
 pub const LINE_H: f32 = 30.0; // full screen's spare room, as a line
 /// Between full screen's rooms: their cells already leave 4 pt above and
 /// below the frame, so this brings two frames 6 pt apart.
@@ -453,6 +455,8 @@ pub struct Room {
     clock: f32,
     routine_clock: f32,
     in_transition: bool,
+    /// Folded to its band (the arrow on its right).
+    pub collapsed: bool,
     first_room: bool,
     swap_at: Option<f32>,
     /// The transition's target style, kept until the hero is outside.
@@ -522,6 +526,7 @@ impl Room {
             clock: 0.0,
             routine_clock: 0.0,
             in_transition: false,
+            collapsed: false,
             first_room: true,
             swap_at: None,
             pending_style: None,
@@ -1292,6 +1297,7 @@ impl Room {
     /// The whole room at `origin` (the cell's top-left corner): its art,
     /// and the band around it (the repo's header, the footer).
     pub fn draw(&self, painter: &Painter, origin: Pos2, assets: &Assets, selected: bool) {
+        if self.collapsed { return self.draw_collapsed(painter, origin, selected); }
         let art = self.drawn_frame().translate(origin.to_vec2());
         let cell = Rect::from_min_max(pos2(art.min.x, art.min.y - HEADER), pos2(art.max.x, art.max.y + FOOTER));
         // Footer band under the room.
@@ -1564,12 +1570,13 @@ impl Room {
         painter.rect_filled(header, CornerRadius { nw: 6, ne: 6, sw: 0, se: 0 }, blend(Color32::from_rgb(18, 15, 23), primary, 0.16));
         painter.rect_filled(Rect::from_min_max(pos2(header.min.x, header.max.y - 2.0), header.max), CornerRadius::ZERO, primary);
         draw_emblem(painter, identity, self.emblem_rect(origin).min, 2.0);
-        let name_room = header.width() - 40.0;
+        let name_room = header.width() - 62.0;
         let name_color = blend(primary, Color32::WHITE, 0.5);
         let name = fit_text(painter, &identity.name, FontId::monospace(13.0), name_room);
         let name_at = pos2(header.min.x + 34.0, header.center().y - 1.0);
         painter.text(name_at, Align2::LEFT_CENTER, &name, FontId::monospace(13.0), name_color);
         painter.text(pos2(name_at.x + 0.7, name_at.y), Align2::LEFT_CENTER, &name, FontId::monospace(13.0), name_color);
+        draw_fold_arrow(painter, self.fold_rect(origin), false, name_color);
         // Frame: quiet, so the repo's colour leads; it only lights up for
         // an agent that needs you or is out of credits.
         let stroke = if style.status == "blocked" && !self.in_transition {
@@ -1602,6 +1609,54 @@ impl Room {
         if selected {
             painter.rect_stroke(cell.expand(2.0), CornerRadius::same(7), Stroke::new(2.0_f32, Color32::from_rgb(217, 242, 166)), egui::StrokeKind::Outside);
         }
+    }
+
+    /// A collapsed room: its band alone, with the repo's emblem and name,
+    /// the state's light and title on the right (still flashing when it needs
+    /// you), and the arrow that opens it again.
+    fn draw_collapsed(&self, painter: &Painter, origin: Pos2, selected: bool) {
+        let band = self.header().translate(origin.to_vec2());
+        let identity = &self.identity;
+        let primary = identity.primary_color();
+        painter.rect_filled(band, CornerRadius::same(6), blend(Color32::from_rgb(18, 15, 23), primary, 0.16));
+        painter.rect_filled(Rect::from_min_max(pos2(band.min.x + 6.0, band.max.y - 2.0), pos2(band.max.x - 6.0, band.max.y)), CornerRadius::ZERO, primary);
+        draw_emblem(painter, identity, self.emblem_rect(origin).min, 2.0);
+        let name_color = blend(primary, Color32::WHITE, 0.5);
+        let fold = self.fold_rect(origin);
+        draw_fold_arrow(painter, fold, true, name_color);
+        // The state, right of the name: its light, and its title while there is room.
+        let shown = self.band.unwrap_or(self.pending_style.unwrap_or(self.style));
+        let light = pos2(fold.min.x - 8.0, band.center().y - 1.0);
+        painter.circle_filled(light, 3.5, shown.color);
+        painter.circle_stroke(light, 3.5, Stroke::new(1.0_f32, Color32::from_black_alpha(140)));
+        let name_at = pos2(band.min.x + 34.0, band.center().y - 1.0);
+        let name = fit_text(painter, &identity.name, FontId::monospace(13.0), light.x - 12.0 - name_at.x);
+        let name_rect = painter.text(name_at, Align2::LEFT_CENTER, &name, FontId::monospace(13.0), name_color);
+        painter.text(pos2(name_at.x + 0.7, name_at.y), Align2::LEFT_CENTER, &name, FontId::monospace(13.0), name_color);
+        let title = tr(shown.title);
+        let title_font = FontId::monospace(11.0);
+        let title_w = painter.layout_no_wrap(title.clone(), title_font.clone(), Color32::WHITE).size().x;
+        if light.x - 10.0 - title_w > name_rect.max.x + 8.0 {
+            painter.text(pos2(light.x - 9.0, light.y), Align2::RIGHT_CENTER, &title, title_font, blend(shown.color, Color32::WHITE, 0.45));
+        }
+        let stroke = if shown.status == "blocked" && !self.in_transition {
+            Stroke::new(2.0_f32, if (self.clock % 0.7) < 0.35 { Color32::from_rgb(255, 51, 56) } else { Color32::from_rgb(89, 13, 20) })
+        } else if shown.status == "limited" && !self.in_transition {
+            let q = (std::f32::consts::TAU * self.clock / 2.4).sin() * 0.5 + 0.5;
+            Stroke::new(2.0_f32, blend(Color32::from_rgb(74, 30, 99), LIMITED, q))
+        } else {
+            Stroke::new(1.0_f32, Color32::from_rgb(58, 52, 68))
+        };
+        painter.rect_stroke(band, CornerRadius::same(6), stroke, egui::StrokeKind::Inside);
+        if selected {
+            painter.rect_stroke(band.expand(2.0), CornerRadius::same(7), Stroke::new(2.0_f32, Color32::from_rgb(217, 242, 166)), egui::StrokeKind::Outside);
+        }
+    }
+
+    /// The arrow on the band's right that folds the room to its band and back.
+    pub fn fold_rect(&self, origin: Pos2) -> Rect {
+        let header = self.header().translate(origin.to_vec2());
+        Rect::from_center_size(pos2(header.max.x - 13.0, header.center().y - 1.0), vec2(20.0, 20.0))
     }
 
     /// Where the repo's emblem is drawn on its band.
@@ -1814,6 +1869,18 @@ fn fit_text(painter: &Painter, text: &str, font: FontId, width: f32) -> String {
 
 /// Paint the window background over the corners of a square-clipped rect,
 /// so it reads as rounded.
+/// The fold arrow in `rect`: pointing down while the room is open, right
+/// when it is folded to its band.
+fn draw_fold_arrow(painter: &Painter, rect: Rect, folded: bool, color: Color32) {
+    let c = rect.center();
+    let points = if folded {
+        vec![pos2(c.x - 3.0, c.y - 5.0), pos2(c.x + 4.0, c.y), pos2(c.x - 3.0, c.y + 5.0)]
+    } else {
+        vec![pos2(c.x - 5.0, c.y - 3.0), pos2(c.x + 5.0, c.y - 3.0), pos2(c.x, c.y + 4.0)]
+    };
+    painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+}
+
 fn cover_corners(painter: &Painter, rect: Rect, radius: f32, color: Color32) {
     let corners = [(rect.min, vec2(1.0, 1.0)), (pos2(rect.max.x, rect.min.y), vec2(-1.0, 1.0)), (rect.max, vec2(-1.0, -1.0)), (pos2(rect.min.x, rect.max.y), vec2(1.0, -1.0))];
     for (corner, dir) in corners {
@@ -1834,6 +1901,8 @@ pub struct SceneResponse {
     pub finish: Option<String>,
     /// A Claude agent to restart on its session (/exit, then --resume).
     pub restart: Option<String>,
+    /// A room whose fold arrow was clicked: folded to its band, or opened again.
+    pub fold: Option<String>,
     /// Close it if nothing would be lost, its worktree with it.
     pub close_safely: Option<String>,
     /// A terminal in this agent's folder was asked for from its room's menu.
@@ -1886,6 +1955,8 @@ pub struct Scene {
     /// too (it is only outlined), instead of all large.
     pub compact: bool,
     pub room_size: RoomSize,
+    /// The rooms folded to their band (by id; the app keeps them by folder).
+    pub collapsed: HashSet<String>,
     /// The user's choices for some repos' emblems (settings' `projects`).
     pub overrides: BTreeMap<String, ProjectOverride>,
     /// Every repo's emblem as first worked out (settings' `emblems`), and
@@ -1916,6 +1987,7 @@ impl Scene {
             keep_order: false,
             compact: false,
             room_size: RoomSize::Medium,
+            collapsed: HashSet::new(),
             overrides: BTreeMap::new(),
             emblems: BTreeMap::new(),
             emblems_added: false,
@@ -2032,8 +2104,8 @@ impl Scene {
         if self.compact {
             let x = ((width - ROW_W) / 2.0).max(GAP);
             let mut y = TOP_PAD;
-            let h = self.room_size.cell_h();
-            for _ in 0..self.order.len() {
+            for id in &self.order {
+                let h = if self.collapsed.contains(id) { COLLAPSED_H } else { self.room_size.cell_h() };
                 slots.push(Rect::from_min_size(pos2(x, y), vec2(ROW_W, h)));
                 y += h + COLUMN_GAP;
             }
@@ -2049,8 +2121,8 @@ impl Scene {
         let columns = columns_fitting(width);
         let gap = GAP.max((width - columns as f32 * ROW_W) / (columns + 1) as f32);
         let mut tops = vec![TOP_PAD; columns];
-        let h = ROW_H;
-        for _ in 0..self.slots() {
+        for slot in 0..self.slots() {
+            let h = if self.order.get(slot).is_some_and(|id| self.collapsed.contains(id)) { COLLAPSED_H } else { ROW_H };
             let column = (0..columns).min_by(|&a, &b| tops[a].total_cmp(&tops[b]).then(a.cmp(&b))).unwrap_or(0);
             slots.push(Rect::from_min_size(pos2(gap + column as f32 * (ROW_W + gap), tops[column]), vec2(ROW_W, h)));
             tops[column] += h + GAP;
@@ -2065,7 +2137,7 @@ impl Scene {
         let dt = match self.last_time { Some(last) if !self.reduced_motion => ((now - last) as f32).clamp(0.0, 0.1), _ => 0.0 };
         self.last_time = Some(now);
         self.clock += dt;
-        let mut response = SceneResponse { clicked: None, finish: None, restart: None, close_safely: None, terminal: None, summon: false, summon_rect: None, edit_emblem: None, reorder: None, file_hover: None, file_drop: None };
+        let mut response = SceneResponse { clicked: None, finish: None, restart: None, fold: None, close_safely: None, terminal: None, summon: false, summon_rect: None, edit_emblem: None, reorder: None, file_hover: None, file_drop: None };
         // Files dragged from outside: where they are over the dungeon, read
         // from the system, since the pointer stands still for egui meanwhile.
         let (files_hovered, files_dropped) = ui.ctx().input(|i| (!i.raw.hovered_files.is_empty(), !i.raw.dropped_files.is_empty()));
@@ -2110,6 +2182,7 @@ impl Scene {
                         if wanted == id { ui.scroll_to_rect(rect.expand(4.0), None); }
                     }
                     room_rects.push(rect);
+                    room.collapsed = self.collapsed.contains(id);
                     // Full screen's rooms can be held and dragged, so they take drags too.
                     let hit = ui.interact(rect, ui.id().with(id), if self.compact { egui::Sense::click_and_drag() } else { egui::Sense::click() });
                     let dragged = self.dragging.as_ref().is_some_and(|d| &d.id == id);
@@ -2117,7 +2190,7 @@ impl Scene {
                     if self.compact && self.dragging.is_none() && hit.is_pointer_button_down_on() {
                         let (origin, start, at, time) = ui.input(|i| (i.pointer.press_origin(), i.pointer.press_start_time(), i.pointer.interact_pos(), i.time));
                         if let (Some(origin), Some(start), Some(at)) = (origin, start, at) {
-                            if room.header().translate(rect.min.to_vec2()).contains(origin) && at.distance(origin) < 6.0 {
+                            if room.header().translate(rect.min.to_vec2()).contains(origin) && !room.fold_rect(rect.min).contains(origin) && at.distance(origin) < 6.0 {
                                 if time - start >= HOLD { self.dragging = Some(Drag { id: id.clone(), grab: origin - rect.min }); }
                                 ui.ctx().request_repaint();
                             }
@@ -2128,7 +2201,10 @@ impl Scene {
                     if ui.is_rect_visible(rect) && !dragged {
                         room.draw(ui.painter(), rect.min, assets, self.selected.as_deref() == Some(id));
                     }
-                    if hit.clicked() && !dragged { response.clicked = Some(id.clone()); }
+                    let on_fold = hit.hover_pos().is_some_and(|p| room.fold_rect(rect.min).expand(2.0).contains(p));
+                    if hit.clicked() && !dragged {
+                        if on_fold { response.fold = Some(id.clone()); } else { response.clicked = Some(id.clone()); }
+                    }
                     if drag_at.is_some_and(|p| rect.contains(p)) {
                         if files_dropped { response.file_drop = Some(id.clone()); }
                         else {
@@ -2138,8 +2214,10 @@ impl Scene {
                             painter.text(rect.center_bottom() - vec2(0.0, 10.0), Align2::CENTER_BOTTOM, tr("Suelta para dejar la ruta en su chat"), FontId::monospace(crate::ui::fs(11.0)), Color32::WHITE);
                         }
                     }
-                    if let Some((area, rows)) = hit.hover_pos().and_then(|p| room.shells_tip(rect.min, p)) { crate::ui::shells_note(ui.ctx(), area, &rows); }
-                    let hit = match hit.hover_pos().and_then(|p| room.header_tip(rect.min, p)) { Some(tip) => hit.on_hover_text(tip), None => hit };
+                    if let Some((area, rows)) = hit.hover_pos().filter(|_| !room.collapsed).and_then(|p| room.shells_tip(rect.min, p)) { crate::ui::shells_note(ui.ctx(), area, &rows); }
+                    if on_fold { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                    let fold_tip = if room.collapsed { tr("Expandir la sala") } else { tr("Contraer la sala") };
+                    let hit = match if on_fold { Some(fold_tip) } else { hit.hover_pos().and_then(|p| room.header_tip(rect.min, p)) } { Some(tip) => hit.on_hover_text(tip), None => hit };
                     // A right click on the emblem edits it; elsewhere it opens the room's menu.
                     let on_emblem = hit.hover_pos().is_some_and(|p| room.emblem_rect(rect.min).expand(2.0).contains(p));
                     if on_emblem && hit.secondary_clicked() { response.edit_emblem = Some(id.clone()); }
@@ -2365,6 +2443,24 @@ mod tests {
         let room = scene.rooms.get("w1:p1").unwrap();
         assert!(!room.training);
         assert!(room.style.status == "done" || room.pending_style.map(|s| s.status) == Some("done"), "back to its own room");
+    }
+
+    #[test]
+    fn a_folded_room_takes_only_its_band() {
+        let mut scene = Scene::new();
+        let agents: Vec<Agent> = (0..4).map(|i| agent(&format!("w{i}"), "idle")).collect();
+        scene.sync(&agents);
+        // The widget's grid, one column: the folded room leaves its art's height free.
+        let open = scene.content_height(ROW_W);
+        scene.collapsed.insert(agents[1].id.clone());
+        assert!((open - scene.content_height(ROW_W) - (ROW_H - COLLAPSED_H)).abs() < 0.5);
+        let (slots, _) = scene.layout(ROW_W);
+        assert!((slots[2].min.y - slots[1].min.y - COLLAPSED_H - GAP).abs() < 0.5, "the next room comes up under the band");
+        // Full screen's column too.
+        scene.compact = true;
+        scene.room_size = RoomSize::Small;
+        let expected = TOP_PAD + 3.0 * RoomSize::Small.cell_h() + COLLAPSED_H + 3.0 * COLUMN_GAP + BOTTOM_PAD;
+        assert!((scene.content_height(ROW_W) - expected).abs() < 0.5);
     }
 
     #[test]

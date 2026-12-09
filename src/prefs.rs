@@ -45,6 +45,8 @@ pub struct Prefs {
     /// Full screen's rooms in the order the user dragged them to: their
     /// project folders, top first. Rooms not in it follow, by pane.
     pub room_order: Vec<String>,
+    /// Rooms folded to their band: their project folders.
+    pub collapsed_rooms: Vec<String>,
     /// Full screen's guild HP shows each harness's bars; closed, one line.
     pub guild_hp_open: bool,
     /// Folders starred in the summon panel, offered first.
@@ -89,6 +91,7 @@ impl Default for Prefs {
             guild_hp_open: false,
             room_size: "medium".into(),
             room_order: vec![],
+            collapsed_rooms: vec![],
             favorite_folders: vec![],
             projects: Default::default(),
             emblems: Default::default(),

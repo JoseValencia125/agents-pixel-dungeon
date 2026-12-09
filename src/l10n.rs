@@ -63,6 +63,8 @@ pub static TABLE: LazyLock<HashMap<&'static str, [&'static str; 4]>> = LazyLock:
         ("Capturas en vivo ({})", ["Live captures ({})", "Captures en direct ({})", "Catture dal vivo ({})", "Capturas ao vivo ({})"]),
         ("Capturas ({})", ["Captures ({})", "Captures ({})", "Catture ({})", "Capturas ({})"]),
         ("clic para abrirla", ["click to open it", "cliquer pour l'ouvrir", "clic per aprirla", "clique para abri-la"]),
+        ("Contraer la sala", ["Collapse the room", "Replier la salle", "Comprimi la stanza", "Recolher a sala"]),
+        ("Expandir la sala", ["Expand the room", "Déplier la salle", "Espandi la stanza", "Expandir a sala"]),
         ("Reiniciar", ["Restart", "Relancer", "Riavvia", "Reiniciar"]),
         ("{} · aceptado, falta integrarlo o cerrarlo · {}", ["{} · accepted, to integrate or close · {}", "{} · accepté, à intégrer ou fermer · {}", "{} · accettato, da integrare o chiudere · {}", "{} · aceito, falta integrar ou fechar · {}"]),
         ("Cerrar sin integrar", ["Close without integrating", "Fermer sans intégrer", "Chiudi senza integrare", "Fechar sem integrar"]),
