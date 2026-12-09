@@ -1044,6 +1044,13 @@ impl eframe::App for App {
         self.scene.keep_order = self.fullscreen;
         self.scene.compact = self.fullscreen;
         self.scene.room_size = scene::RoomSize::from_key(&self.prefs.room_size);
+        self.scene.collapsed = visible_agents.iter().filter(|a| self.prefs.collapsed_rooms.contains(&a.cwd)).map(|a| a.id.clone()).collect();
+        // HPD_TEST_COLLAPSE=0,2: fold those rooms (by place), for captures.
+        if let Ok(which) = std::env::var("HPD_TEST_COLLAPSE") {
+            for index in which.split(',').filter_map(|n| n.trim().parse::<usize>().ok()) {
+                if let Some(agent) = visible_agents.get(index) { self.scene.collapsed.insert(agent.id.clone()); }
+            }
+        }
         self.scene.sync(&visible_agents);
         if self.scene.emblems_added {
             self.scene.emblems_added = false;
@@ -1129,6 +1136,14 @@ impl eframe::App for App {
                 }
                 self.prefs.room_order = folders;
                 self.prefs.save();
+            }
+            // A room folded to its band, or opened again: kept by folder.
+            if let Some(id) = response.fold {
+                if let Some(agent) = visible_agents.iter().find(|a| a.id == id) {
+                    if let Some(at) = self.prefs.collapsed_rooms.iter().position(|f| *f == agent.cwd) { self.prefs.collapsed_rooms.remove(at); } else { self.prefs.collapsed_rooms.push(agent.cwd.clone()); }
+                    self.prefs.save();
+                    ctx.request_repaint();
+                }
             }
             if let Some(id) = response.clicked {
                 let next = if self.monitor.selected.as_deref() == Some(&id) { None } else { Some(id) };
