@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0](https://github.com/JoseValencia125/agents-pixel-dungeon/compare/v2.6.0...v2.7.0) (2026-12-09)
+
+
+### Added
+
+* **rooms:** an arrow on each room's band folds it to the band alone ([5b2a502](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/5b2a50203f7a2da0788b7c268ed44e2be4062fac))
+* **rooms:** fold a room to its band with an arrow ([f94e3b0](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/f94e3b040f2fd670394df2501ffac1d4cc9a1ebf))
+
 ## [2.6.0](https://github.com/JoseValencia125/agents-pixel-dungeon/compare/v2.5.3...v2.6.0) (2026-12-07)
 
 
