@@ -391,6 +391,10 @@ pub fn run() {
     assert_eq!(crate::herdr::harness_for("cursor-project-1234"), "cursor");
     assert_eq!(crate::herdr::harness_for("agent"), "cursor");
     assert_eq!(crate::herdr::harness_for("unknown-agent"), "hero");
+    // Antigravity: Herdr's kind is its command, `agy`; a process is identified as "antigravity".
+    assert!(crate::herdr::harness_for("agy") == "antigravity" && crate::herdr::harness_for("agy-proj-1a2b") == "antigravity" && crate::herdr::harness_for("antigravity") == "antigravity" && crate::herdr::harness_for("magy") == "hero");
+    assert_eq!(identify(&args(&["agy"])), Some("antigravity"));
+    assert!(crate::herdr::CREATABLE_KINDS.contains(&"agy") && !crate::commands::slash_commands("antigravity", "/nonexistent", std::path::Path::new("/nonexistent")).is_empty());
     assert_eq!(identify(&args(&["claude"])), Some("claude"));
     assert_eq!(identify(&args(&["/Users/me/.local/share/claude/versions/2.1.295", "--resume", "x"])), Some("claude"));
     assert_eq!(identify(&args(&["node", "/usr/lib/node_modules/@openai/codex/bin/codex.js"])), Some("codex"));

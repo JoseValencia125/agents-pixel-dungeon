@@ -43,11 +43,11 @@ USAGE
   guild design <project> set <file|->  replace the whole design with this JSON (as `get` prints it)
   guild design <project> link <claude doc url|off> [--by WHO]  keep the design and visual direction in a Claude Doc: the app's tabs point to it
   guild design <project> synced <rev>  the guild's copy reflects the doc up to that revision
-  guild member add <id> --harness kiro|codex|claude|mock [--role R]... [--model M] [--mode MODE] [--name N]
+  guild member add <id> --harness kiro|codex|claude|antigravity|mock [--role R]... [--model M] [--mode MODE] [--name N]
   guild member set <id> [--role R]... [--model M] [--mode MODE] [--name N] [--harness H] [--enable|--disable]
   guild member remove <id>
   guild member release <id> [--reason TEXT]  free a member stuck on work that is over: a candidate waiting is turned down, a turn is stopped
-  guild models [kiro|codex|claude|mock]  the models the harness announces
+  guild models [kiro|codex|claude|antigravity|mock]  the models the harness announces
 
   guild quest new <project> <title> [--description TEXT] [--read FOLDER]...
                                      --read: a folder outside the repository its members may read without asking
@@ -130,7 +130,7 @@ USAGE
 ENVIRONMENT
   HPD_GUILD_HOME     data directory (database, worktrees, artifacts, socket)
   HPD_GUILD_SOCKET   socket path
-  KIRO_CLI_BIN       kiro-cli binary
+  KIRO_CLI_BIN       kiro-cli binary     AGY_BIN     Antigravity CLI binary
   CODEX_BIN          codex binary        CLAUDE_BIN  claude binary
 ";
 
@@ -245,6 +245,7 @@ fn serve(args: &[String]) -> Result<(), String> {
     let service = Service::new(store, settings);
     service.log_to(&paths::log_path());
     service.register(Arc::new(KiroAcp::new()));
+    service.register(Arc::new(KiroAcp::antigravity()));
     service.register(Arc::new(guild::harness::codex_exec::CodexExec::new()));
     service.register(Arc::new(guild::harness::claude_stream::ClaudeStream::new()));
     service.register(Arc::new(MockHarness::new(MockBehaviour::Succeed { file: "GUILD_MOCK.md".into(), content: "The mock harness was here.\n".into() })));

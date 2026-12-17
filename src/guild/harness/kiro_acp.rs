@@ -4,6 +4,11 @@
 //! with it and the cwd is the attempt's worktree. Verified against
 //! kiro-cli 2.31.0 (KAS 0.66.34): `session/new` announces `configOptions`
 //! with `model`, and the model changes with `session/set_config_option`.
+//!
+//! The same adapter runs Google's Antigravity CLI (`agy acp`,
+//! `KiroAcp::antigravity()`) as plain ACP, with none of Kiro's
+//! extensions: written from its documentation (agy 1.5), which names the
+//! command and the protocol and nothing else, and not yet run against it.
 
 use super::*;
 use crate::domain::{HarnessId, HarnessKind, ModelOption, PermissionOption};
@@ -22,9 +27,18 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(90);
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Engine { V2, V3 }
+pub enum Engine {
+    V2,
+    V3,
+    /// ACP as its specification has it, for an agent that is not Kiro.
+    Standard,
+}
 
 pub struct KiroAcp {
+    /// The harness this adapter answers for ("kiro", "antigravity").
+    pub id: &'static str,
+    /// Its command, as errors name it.
+    pub program: &'static str,
     pub binary: PathBuf,
     pub engine: Engine,
     procs: Mutex<HashMap<String, Arc<Proc>>>,
@@ -58,7 +72,10 @@ struct Inner {
 }
 
 impl KiroAcp {
-    pub fn new() -> KiroAcp { KiroAcp { binary: find_binary(), engine: Engine::V3, procs: Mutex::new(HashMap::new()) } }
+    pub fn new() -> KiroAcp { KiroAcp { id: "kiro", program: "kiro-cli", binary: find_binary("KIRO_CLI_BIN", "kiro-cli"), engine: Engine::V3, procs: Mutex::new(HashMap::new()) } }
+
+    /// Google's Antigravity CLI: `agy acp`.
+    pub fn antigravity() -> KiroAcp { KiroAcp { id: "antigravity", program: "agy", binary: find_binary("AGY_BIN", "agy"), engine: Engine::Standard, procs: Mutex::new(HashMap::new()) } }
 
     fn proc_for(&self, session: &SessionRef) -> HarnessResult<Arc<Proc>> {
         self.procs.lock().unwrap().get(&session.id).cloned().ok_or_else(|| HarnessError::TransportLost("session has no process".into()))
@@ -66,7 +83,7 @@ impl KiroAcp {
 
     fn spawn(&self, cwd: &PathBuf, log_name: &str, env: &[(String, String)]) -> HarnessResult<Arc<Proc>> {
         if !self.binary.exists() {
-            return Err(HarnessError::RuntimeFailed(format!("kiro-cli not found at {}", self.binary.display())));
+            return Err(HarnessError::RuntimeFailed(format!("{} not found at {}", self.program, self.binary.display())));
         }
         std::fs::create_dir_all(cwd).map_err(|e| HarnessError::RuntimeFailed(e.to_string()))?;
         let logs = crate::paths::home().join("logs");
@@ -79,7 +96,7 @@ impl KiroAcp {
         cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         cmd.current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::from(stderr));
         crate::platform::detach(&mut cmd);
-        let mut child = cmd.spawn().map_err(|e| HarnessError::RuntimeFailed(format!("cannot start kiro-cli acp: {e}")))?;
+        let mut child = cmd.spawn().map_err(|e| HarnessError::RuntimeFailed(format!("cannot start {} acp: {e}", self.program)))?;
         let pgid = child.id() as i32;
         let stdin = child.stdin.take().ok_or_else(|| HarnessError::RuntimeFailed("no stdin".into()))?;
         let stdout = child.stdout.take().ok_or_else(|| HarnessError::RuntimeFailed("no stdout".into()))?;
@@ -131,15 +148,15 @@ pub fn v3_credits(home: &Path, workspace: Option<&str>, month: Option<&str>) -> 
     total
 }
 
-fn find_binary() -> PathBuf {
-    if let Ok(p) = std::env::var("KIRO_CLI_BIN") {
+fn find_binary(variable: &str, name: &str) -> PathBuf {
+    if let Ok(p) = std::env::var(variable) {
         if !p.is_empty() { return PathBuf::from(p); }
     }
     let home = dirs::home_dir().unwrap_or_default();
     for dir in [home.join(".local/bin"), PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")] {
-        if let Some(found) = crate::platform::in_dir(&dir, "kiro-cli") { return found; }
+        if let Some(found) = crate::platform::in_dir(&dir, name) { return found; }
     }
-    crate::platform::which("kiro-cli").unwrap_or_else(|| PathBuf::from("kiro-cli"))
+    crate::platform::which(name).unwrap_or_else(|| PathBuf::from(name))
 }
 
 impl Proc {
@@ -359,7 +376,7 @@ impl KiroAcp {
     /// `session/load`, which replays its history first.
     fn open_session(&self, options: &SessionOptions, load: Option<&str>) -> HarnessResult<SessionRef> {
         let id = crate::domain::new_id();
-        let proc = self.spawn(&options.cwd, &format!("kiro-{id}"), &options.env)?;
+        let proc = self.spawn(&options.cwd, &format!("{}-{id}", self.id), &options.env)?;
         let init = proc.call(
             "initialize",
             json!({"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}}, "clientInfo": {"name": "agents-pixel-dungeon-guild", "version": env!("CARGO_PKG_VERSION")}}),
@@ -427,16 +444,16 @@ impl KiroAcp {
 }
 
 impl HarnessAdapter for KiroAcp {
-    fn kind(&self) -> HarnessKind { HarnessId::named("kiro") }
+    fn kind(&self) -> HarnessKind { HarnessId::named(self.id) }
 
     fn probe(&self) -> HarnessResult<Capabilities> {
         if !self.binary.exists() {
-            return Err(HarnessError::RuntimeFailed(format!("kiro-cli not found ({})", self.binary.display())));
+            return Err(HarnessError::RuntimeFailed(format!("{} not found ({})", self.program, self.binary.display())));
         }
         let output = Command::new(&self.binary).arg("--version").output().map_err(|e| HarnessError::RuntimeFailed(e.to_string()))?;
         let version = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let mut extensions = BTreeMap::new();
-        extensions.insert("engine".into(), json!(if self.engine == Engine::V3 { "v3" } else { "v2" }));
+        extensions.insert("engine".into(), json!(match self.engine { Engine::V3 => "v3", Engine::V2 => "v2", Engine::Standard => "acp" }));
         extensions.insert("binary".into(), json!(self.binary.display().to_string()));
         Ok(Capabilities {
             adapter_version: ADAPTER_VERSION.into(),
@@ -451,7 +468,8 @@ impl HarnessAdapter for KiroAcp {
             permission_requests: Support::Supported,
             model_discovery: Support::Supported,
             model_switch: ModelSwitch::BetweenTurns,
-            usage_reporting: if self.engine == Engine::V3 { Support::Supported } else { Support::Unknown },
+            // Kiro's v3 sessions record their credits; plain ACP says nothing of spend.
+            usage_reporting: match self.engine { Engine::V3 => Support::Supported, Engine::V2 => Support::Unknown, Engine::Standard => Support::Unsupported },
             native_fork: if self.engine == Engine::V3 { Support::Supported } else { Support::Unknown },
             mcp: Support::Supported,
             subagents: Support::Unknown,
@@ -505,7 +523,7 @@ impl HarnessAdapter for KiroAcp {
                         if stop == "cancelled" { TurnOutcome::Cancelled } else { TurnOutcome::Completed { stop_reason: stop } }
                     }
                     Ok(Err(error)) => TurnOutcome::Failed { reason: classify(&error).to_string() },
-                    Err(_) => TurnOutcome::Failed { reason: "TRANSPORT_LOST: kiro-cli ended before the turn finished".into() },
+                    Err(_) => TurnOutcome::Failed { reason: "TRANSPORT_LOST: the agent ended before the turn finished".into() },
                 };
                 proc_for_turn.inner.lock().unwrap().turn = None;
                 let _ = res_tx.send(outcome);
@@ -547,6 +565,12 @@ impl HarnessAdapter for KiroAcp {
         let result = match self.engine {
             Engine::V3 => proc.call("session/set_config_option", json!({"sessionId": native, "configId": "model", "value": model_id}), CALL_TIMEOUT)?,
             Engine::V2 => proc.call("session/set_model", json!({"sessionId": native, "modelId": model_id}), CALL_TIMEOUT)?,
+            // The model as a config option when the session announced it so, else ACP's own method.
+            Engine::Standard => {
+                let as_option = proc.inner.lock().unwrap().config_options.as_array().is_some_and(|a| a.iter().any(|o| o.get("id").and_then(Value::as_str) == Some("model")));
+                if as_option { proc.call("session/set_config_option", json!({"sessionId": native, "configId": "model", "value": model_id}), CALL_TIMEOUT)? }
+                else { proc.call("session/set_model", json!({"sessionId": native, "modelId": model_id}), CALL_TIMEOUT)? }
+            }
         };
         let effective = current_model(&result).unwrap_or_else(|| model_id.to_string());
         if effective != model_id {
@@ -577,6 +601,65 @@ impl Drop for Proc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An agent that speaks plain ACP, as `agy acp` is documented to: no
+    /// Kiro extensions, the models in `models.availableModels`.
+    const PLAIN_ACP_AGENT: &str = r#"#!/usr/bin/env python3
+import json, sys
+def say(m):
+    sys.stdout.write(json.dumps(m) + "\n"); sys.stdout.flush()
+assert sys.argv[1:] == ["acp"], sys.argv
+for line in sys.stdin:
+    m = json.loads(line); method = m.get("method"); i = m.get("id")
+    if method == "initialize": say({"jsonrpc": "2.0", "id": i, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": False}}})
+    elif method == "session/new": say({"jsonrpc": "2.0", "id": i, "result": {"sessionId": "conv-1", "models": {"currentModelId": "gemini-a", "availableModels": [{"modelId": "gemini-a", "name": "A"}, {"modelId": "gemini-b", "name": "B"}]}}})
+    elif method == "session/set_model": say({"jsonrpc": "2.0", "id": i, "result": {}})
+    elif method == "session/prompt":
+        prompt = i
+        say({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "conv-1", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "run_command", "kind": "execute", "rawInput": {"CommandLine": "cargo test"}}}})
+        say({"jsonrpc": "2.0", "id": 900, "method": "session/request_permission", "params": {"sessionId": "conv-1", "toolCall": {"toolCallId": "t1", "title": "run_command"}, "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}]}})
+    elif i == 900 and method is None:
+        say({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "conv-1", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "chose " + m["result"]["outcome"]["optionId"]}}}})
+        say({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}})
+    elif i is not None: say({"jsonrpc": "2.0", "id": i, "result": {}})
+"#;
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_runs_as_plain_acp_with_its_model_and_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        if crate::platform::which("python3").is_none() { return; }
+        let _guard = crate::paths::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::workspaces::tempdir::TempDir::new("guild-agy");
+        std::env::set_var("HPD_GUILD_HOME", dir.path().join("home").display().to_string());
+        let agent = dir.path().join("agy");
+        std::fs::write(&agent, PLAIN_ACP_AGENT).unwrap();
+        std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let adapter = KiroAcp { binary: agent, ..KiroAcp::antigravity() };
+        assert_eq!(adapter.kind(), HarnessId::named("antigravity"));
+        let options = SessionOptions { cwd: dir.path().join("work"), model_id: Some("gemini-b".into()), mode: None, role_prompt: String::new(), env: vec![] };
+        let session = adapter.create_session(&options).expect("a plain ACP agent opens a session, with no Kiro engine to announce");
+        assert_eq!(session.native_id.as_deref(), Some("conv-1"));
+        assert_eq!(adapter.list_models(Some(&session)).unwrap().iter().map(|m| m.id.clone()).collect::<Vec<_>>(), ["gemini-a", "gemini-b"]);
+        assert!(matches!(adapter.resume_session(&options, "conv-1"), Err(HarnessError::UnsupportedCapability(_))), "an agent that announces no loadSession is not resumed");
+        let turn = adapter.prompt(&session, "r1", "run the tests").unwrap();
+        let mut text = String::new();
+        let wait = Duration::from_secs(20);
+        loop {
+            match turn.events.recv_timeout(wait).expect("the turn says something") {
+                HarnessEvent::PermissionRequested { request_id, title, detail, options } => {
+                    assert_eq!((title.as_str(), options[0].id.as_str()), ("run_command", "yes"));
+                    assert!(detail.contains("cargo test"), "the detail is the command of the call it names: {detail}");
+                    adapter.respond_permission(&session, &request_id, Some("yes")).unwrap();
+                }
+                HarnessEvent::Text(t) => { text.push_str(&t); break; }
+                _ => {}
+            }
+        }
+        assert_eq!(text, "chose yes");
+        assert_eq!(turn.result.recv_timeout(wait).unwrap(), TurnOutcome::Completed { stop_reason: "end_turn".into() });
+        assert!(adapter.stop(&session).unwrap());
+    }
 
     #[test]
     fn models_come_from_v3_config_options_or_v2_model_list() {

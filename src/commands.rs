@@ -136,6 +136,15 @@ fn built_in(harness: &str) -> &'static [(&'static str, &'static str)] {
             ("changelog", "Show the release notes"),
             ("exit", "Leave Kiro"),
         ],
+        // Antigravity CLI (`agy`): the commands its documentation names.
+        "antigravity" => &[
+            ("resume", "Resume a saved conversation"),
+            ("model", "Choose the model"),
+            ("usage", "Show model quota"),
+            ("credits", "List AI credits"),
+            ("mcp", "Manage MCP servers"),
+            ("statusline", "Customize the status line"),
+        ],
         "gemini" => &[
             ("help", "Show help and available commands"),
             ("clear", "Clear the screen"),

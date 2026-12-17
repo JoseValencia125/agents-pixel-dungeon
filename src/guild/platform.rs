@@ -182,7 +182,7 @@ fn process_table() -> Vec<(i32, i32, String)> {
 /// by name, Claude Code too under its versioned binary (`2.1.312`).
 fn is_harness_name(name: &str) -> bool {
     let versioned = name.contains('.') && name.chars().all(|c| c.is_ascii_digit() || c == '.');
-    versioned || name.starts_with("kiro-cli") || ["claude", "codex", "node", "lsof", "ps"].contains(&name)
+    versioned || name.starts_with("kiro-cli") || ["claude", "codex", "agy", "node", "lsof", "ps"].contains(&name)
 }
 
 /// The harnesses' processes and the servers each runs for itself (MCP, LSP):

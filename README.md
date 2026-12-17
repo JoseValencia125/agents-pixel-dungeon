@@ -81,6 +81,7 @@ This shell is independent from the agent's chat and runs your login shell (`$SHE
 | **kiro** (Amazon Kiro) | <img src="docs/media/hero_kiro.png" width="64" alt="Purple-hooded rogue"> | Purple-hooded rogue with a ghost face |
 | **gemini** (Google Gemini CLI) | <img src="docs/media/hero_gemini.png" width="64" alt="Blue star cleric"> | Blue star cleric |
 | **cursor** (Cursor Agent: `agent`) | <img src="docs/media/hero_cursor.png" width="64" alt="Silver scout"> | Silver scout with a cursor-shaped blade |
+| **agy** (Google Antigravity CLI) | <img src="docs/media/hero_antigravity.png" width="64" alt="White floater"> | White-robed floater with a four-colour sash, never touching the floor |
 | any other | <img src="docs/media/hero_hero.png" width="64" alt="Green adventurer"> | Green adventurer |
 
 Original pixel art drawn in Aseprite (sources in `art/`), coloured after each tool's brand; no logos are reproduced.
@@ -124,7 +125,7 @@ Q=$("$G" quest new my-repo "Add poison and shield" | awk '{print $2}')
 "$G" accept t1 --integrate
 ```
 
-Kiro runs over its Agent Client Protocol (`kiro-cli acp --agent-engine=v3`) with the model confirmed per session (`"$G" models kiro` lists what your account offers); Codex through `codex exec --json` in its workspace sandbox, resuming the same thread turn after turn; Claude Code headless with stream-json, its permission prompts answered in the room. Everything harness-specific lives in its adapter behind one contract (capabilities, sessions, resume, prompt, events, interrupt, models, permissions); the dungeon only consumes the guild's normalized events. The [guide](docs/GUIDE.md#the-guild) has the configuration file and the rest of the commands.
+Kiro runs over its Agent Client Protocol (`kiro-cli acp --agent-engine=v3`) with the model confirmed per session (`"$G" models kiro` lists what your account offers); Codex through `codex exec --json` in its workspace sandbox, resuming the same thread turn after turn; Claude Code headless with stream-json, its permission prompts answered in the room; Antigravity (`--harness antigravity`) over the same protocol as Kiro, `agy acp`, written from its documentation and not yet run against the CLI. Everything harness-specific lives in its adapter behind one contract (capabilities, sessions, resume, prompt, events, interrupt, models, permissions); the dungeon only consumes the guild's normalized events. The [guide](docs/GUIDE.md#the-guild) has the configuration file and the rest of the commands.
 
 ## Build and open
 
