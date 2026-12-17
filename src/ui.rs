@@ -1864,7 +1864,7 @@ pub fn summon_form(ui: &mut Ui, monitor: &Monitor, assets: &crate::assets::Asset
             ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
             if chosen { ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, green), egui::StrokeKind::Inside); }
             let frame = if chosen { (now * 3.0) as usize } else { 0 };
-            let hero = crate::herdr::HERO_ORDER.iter().find(|h| **h == kind).copied().unwrap_or("hero");
+            let hero = crate::herdr::harness_for(kind);
             crate::scene::draw_sprite(ui.painter(), assets.hero_frame(hero, if chosen { "work" } else { "idle" }, frame), rect.center(), vec2(20.0, 20.0), false, 0.0, if chosen || response.hovered() { Color32::WHITE } else { Color32::from_gray(150) });
             if response.on_hover_text(kind).clicked() { prefs.create_kind = kind.to_string(); prefs.save(); }
         }
@@ -2238,7 +2238,7 @@ pub fn usage_panel(ui: &mut Ui, assets: &crate::assets::Assets, usages: &[crate:
     let mut toggled: Option<&str> = None;
     for usage in usages {
         let expanded = open.as_deref() == Some(usage.harness);
-        let name = match usage.harness { "claude" => "Claude", "codex" => "Codex", "kiro" => "Kiro", "cursor" => "Cursor", other => other };
+        let name = match usage.harness { "claude" => "Claude", "codex" => "Codex", "kiro" => "Kiro", "cursor" => "Cursor", "antigravity" => "Antigravity", other => other };
         let health = usage.meters.iter().find(|m| m.window != "5h");
         let mana = usage.meters.iter().find(|m| m.window == "5h");
         let hp = health.map(|m| m.hp(unix));

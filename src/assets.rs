@@ -284,6 +284,7 @@ fn arm_colors(harness: &str) -> (Color32, Color32) {
         "kiro" => rgb(0.408, 0.22, 0.424),
         "gemini" => rgb(0.071, 0.306, 0.537),
         "cursor" => rgb(0.32, 0.35, 0.40),
+        "antigravity" => rgb(0.753, 0.796, 0.863),
         _ => rgb(0.243, 0.537, 0.282),
     };
     let hand = if harness == "codex" { rgb(0.753, 0.796, 0.863) } else { rgb(0.91, 0.718, 0.588) };

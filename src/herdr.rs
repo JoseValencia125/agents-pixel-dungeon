@@ -428,11 +428,13 @@ pub fn enrich(agents: Vec<Agent>) -> Vec<Agent> {
 }
 
 /// One classic RPG hero per harness. Any other harness gets the plain hero.
-pub const HERO_ORDER: [&str; 6] = ["claude", "codex", "kiro", "gemini", "cursor", "hero"];
+pub const HERO_ORDER: [&str; 7] = ["claude", "codex", "kiro", "gemini", "cursor", "antigravity", "hero"];
 
 pub fn harness_for(agent: &str) -> &'static str {
     let name = agent.to_lowercase();
     if name == "agent" { return "cursor"; }
+    // Herdr's kind for Antigravity is its command, `agy`.
+    if name == "agy" || name.starts_with("agy-") || name.starts_with("agy_") { return "antigravity"; }
     HERO_ORDER.iter().copied().find(|h| *h != "hero" && name.contains(h)).unwrap_or("hero")
 }
 
@@ -804,7 +806,7 @@ pub fn connection_note(error: Option<&str>, updated: Option<Instant>, now: Insta
 }
 
 /// Harnesses offered when creating an agent (all are `herdr agent start --kind` values).
-pub const CREATABLE_KINDS: [&str; 8] = ["claude", "codex", "gemini", "kiro", "opencode", "cursor", "copilot", "amp"];
+pub const CREATABLE_KINDS: [&str; 9] = ["claude", "codex", "gemini", "agy", "kiro", "opencode", "cursor", "copilot", "amp"];
 
 /// Extra arguments that launch a harness with every tool pre-approved, so
 /// it stops asking permission for the same tools over and over. Passed

@@ -825,7 +825,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod tempdir {
+pub(crate) mod tempdir {
     pub struct TempDir(std::path::PathBuf);
     impl TempDir {
         pub fn new(prefix: &str) -> TempDir {

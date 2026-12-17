@@ -179,10 +179,11 @@ fn process_table() -> Vec<(i32, i32, String)> {
 }
 
 /// A harness, or a tool that is one's own (never what a member left behind):
-/// by name, Claude Code too under its versioned binary (`2.1.312`).
+/// by name, Claude Code too under its versioned binary (`2.1.312`) and
+/// Antigravity under the one `agy` links to (`antigravity`).
 fn is_harness_name(name: &str) -> bool {
     let versioned = name.contains('.') && name.chars().all(|c| c.is_ascii_digit() || c == '.');
-    versioned || name.starts_with("kiro-cli") || ["claude", "codex", "node", "lsof", "ps"].contains(&name)
+    versioned || name.starts_with("kiro-cli") || ["claude", "codex", "agy", "antigravity", "node", "lsof", "ps"].contains(&name)
 }
 
 /// The harnesses' processes and the servers each runs for itself (MCP, LSP):
@@ -299,7 +300,7 @@ mod tests {
     #[test]
     fn a_harness_is_known_by_name_also_under_its_versioned_binary() {
         // FB-076: lsof names Claude Code by its versioned binary, and it counted as what the member left running.
-        for harness in ["claude", "2.1.312", "node", "codex", "kiro-cli-chat", "lsof"] { assert!(is_harness_name(harness), "{harness}"); }
+        for harness in ["claude", "2.1.312", "node", "codex", "kiro-cli-chat", "antigravity", "lsof"] { assert!(is_harness_name(harness), "{harness}"); }
         for other in ["blender", "godot", "python3", "sleep", "Godot", "run_tests.sh"] { assert!(!is_harness_name(other), "{other}"); }
     }
 
