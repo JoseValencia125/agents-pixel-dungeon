@@ -8,7 +8,9 @@
 //! The same adapter runs Google's Antigravity CLI (`agy acp`,
 //! `KiroAcp::antigravity()`) as plain ACP, with none of Kiro's
 //! extensions: written from its documentation (agy 1.5), which names the
-//! command and the protocol and nothing else, and not yet run against it.
+//! command and the protocol and nothing else, then checked against agy
+//! 1.5.32: `session/new` announces `models.availableModels` and `modes`,
+//! permission requests carry the call's `rawInput` and a string id.
 
 use super::*;
 use crate::domain::{HarnessId, HarnessKind, ModelOption, PermissionOption};
@@ -298,15 +300,38 @@ fn handle_notification(method: &str, msg: &Value, inner: &Arc<Mutex<Inner>>) {
 /// sends that in the earlier `tool_call` update, not in the request).
 fn permission_detail(tool: &Value, inputs: &HashMap<String, Value>) -> String {
     let id = tool.get("toolCallId").and_then(Value::as_str).unwrap_or("");
-    tool.get("rawInput").filter(|v| v.is_object()).or_else(|| inputs.get(id)).map(|v| v.to_string())
+    tool.get("rawInput").filter(|v| v.is_object()).or_else(|| inputs.get(id)).map(|v| in_guild_words(v).to_string())
         .or_else(|| tool.get("content").map(|v| v.to_string())).unwrap_or_default()
+}
+
+/// A tool's input with the names the guild judges by: Antigravity calls
+/// the command `CommandLine` and the file `Path`; the policy reads
+/// `command` and `path`.
+fn in_guild_words(input: &Value) -> Value {
+    let mut out = input.clone();
+    for (theirs, ours) in [("CommandLine", "command"), ("Path", "path")] {
+        if let (Some(v), None) = (input.get(theirs).filter(|v| v.is_string()), input.get(ours)) { out[ours] = v.clone(); }
+    }
+    out
+}
+
+/// Antigravity titles a file tool with the file ("File calc.py"); the
+/// guild knows file tools by what they do ("Edit File: calc.py").
+fn permission_title(tool: &Value) -> String {
+    let title = tool.get("title").and_then(Value::as_str).unwrap_or("Permission").to_string();
+    let on_a_file = tool.pointer("/rawInput/Path").is_some_and(Value::is_string);
+    match tool.get("kind").and_then(Value::as_str) {
+        Some("edit") if on_a_file => format!("Edit File: {}", title.trim_start_matches("File ")),
+        Some("read") if on_a_file => format!("Read File: {}", title.trim_start_matches("File ")),
+        _ => title,
+    }
 }
 
 fn handle_request(method: &str, id: Value, msg: &Value, inner: &Arc<Mutex<Inner>>, proc: &Arc<Proc>) {
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
     if method == "session/request_permission" {
         let tool = params.get("toolCall").cloned().unwrap_or(Value::Null);
-        let title = tool.get("title").and_then(Value::as_str).unwrap_or("Permission").to_string();
+        let title = permission_title(&tool);
         let detail = permission_detail(&tool, &inner.lock().unwrap().inputs);
         let options: Vec<PermissionOption> = params
             .get("options")
@@ -321,7 +346,8 @@ fn handle_request(method: &str, id: Value, msg: &Value, inner: &Arc<Mutex<Inner>
                     .collect()
             })
             .unwrap_or_default();
-        let request_id = format!("perm-{}", id.as_u64().map(|n| n.to_string()).unwrap_or_else(|| id.to_string()));
+        // The id is a number from Kiro and a string from Antigravity.
+        let request_id = format!("perm-{}", id.as_u64().map(|n| n.to_string()).or_else(|| id.as_str().map(str::to_string)).unwrap_or_else(|| id.to_string()));
         let mut guard = inner.lock().unwrap();
         guard.permissions.insert(request_id.clone(), id);
         if let Some(turn) = guard.turn.clone() {
@@ -624,6 +650,23 @@ for line in sys.stdin:
     elif i is not None: say({"jsonrpc": "2.0", "id": i, "result": {}})
 "#;
 
+    #[test]
+    fn antigravity_permissions_read_as_the_policy_expects() {
+        // As agy 1.5.32 sends them.
+        let edit = json!({"toolCallId": "c1", "kind": "edit", "title": "File calc.py", "rawInput": {"Path": "/w/calc.py", "Replacement": "x", "Target": "y"}});
+        let (title, detail) = (permission_title(&edit), permission_detail(&edit, &HashMap::new()));
+        assert_eq!(title, "Edit File: calc.py");
+        assert_eq!(crate::policy::decide_request(&title, &detail, &[], "/w"), crate::policy::Verdict::Allow, "an edit inside the worktree needs nobody");
+        assert_eq!(crate::policy::decide_request(&title, &detail, &[], "/elsewhere"), crate::policy::Verdict::Ask, "outside it, it asks");
+        let run = json!({"toolCallId": "c2", "kind": "execute", "title": "ls -la", "rawInput": {"CommandLine": "ls -la", "WaitMsBeforeAsync": 5000}});
+        assert_eq!(crate::policy::command_of(&permission_title(&run), &permission_detail(&run, &HashMap::new())).as_deref(), Some("ls -la"));
+        let danger = json!({"toolCallId": "c3", "kind": "execute", "title": "ls", "rawInput": {"CommandLine": "git push --force"}});
+        assert_ne!(crate::policy::decide_request(&permission_title(&danger), &permission_detail(&danger, &HashMap::new()), &[], "/w"), crate::policy::Verdict::Allow, "the command judged is the one that runs, not the title");
+        // Kiro's requests stay as they were.
+        let kiro = json!({"toolCallId": "k1", "kind": "edit", "title": "Write File", "rawInput": {"path": "a.txt"}});
+        assert_eq!(permission_title(&kiro), "Write File");
+    }
+
     #[cfg(unix)]
     #[test]
     fn antigravity_runs_as_plain_acp_with_its_model_and_its_permissions() {
@@ -649,7 +692,7 @@ for line in sys.stdin:
             match turn.events.recv_timeout(wait).expect("the turn says something") {
                 HarnessEvent::PermissionRequested { request_id, title, detail, options } => {
                     assert_eq!((title.as_str(), options[0].id.as_str()), ("run_command", "yes"));
-                    assert!(detail.contains("cargo test"), "the detail is the command of the call it names: {detail}");
+                    assert_eq!(crate::policy::command_of(&title, &detail).as_deref(), Some("cargo test"), "the detail is the command of the call it names, in the guild's words: {detail}");
                     adapter.respond_permission(&session, &request_id, Some("yes")).unwrap();
                 }
                 HarnessEvent::Text(t) => { text.push_str(&t); break; }

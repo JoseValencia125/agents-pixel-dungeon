@@ -125,7 +125,7 @@ Q=$("$G" quest new my-repo "Add poison and shield" | awk '{print $2}')
 "$G" accept t1 --integrate
 ```
 
-Kiro runs over its Agent Client Protocol (`kiro-cli acp --agent-engine=v3`) with the model confirmed per session (`"$G" models kiro` lists what your account offers); Codex through `codex exec --json` in its workspace sandbox, resuming the same thread turn after turn; Claude Code headless with stream-json, its permission prompts answered in the room; Antigravity (`--harness antigravity`) over the same protocol as Kiro, `agy acp`, written from its documentation and not yet run against the CLI. Everything harness-specific lives in its adapter behind one contract (capabilities, sessions, resume, prompt, events, interrupt, models, permissions); the dungeon only consumes the guild's normalized events. The [guide](docs/GUIDE.md#the-guild) has the configuration file and the rest of the commands.
+Kiro runs over its Agent Client Protocol (`kiro-cli acp --agent-engine=v3`) with the model confirmed per session (`"$G" models kiro` lists what your account offers); Codex through `codex exec --json` in its workspace sandbox, resuming the same thread turn after turn; Claude Code headless with stream-json, its permission prompts answered in the room; Antigravity (`--harness antigravity`) over the same protocol as Kiro, `agy acp`, with its models and permission prompts handled the same way (checked with agy 1.5.32). Everything harness-specific lives in its adapter behind one contract (capabilities, sessions, resume, prompt, events, interrupt, models, permissions); the dungeon only consumes the guild's normalized events. The [guide](docs/GUIDE.md#the-guild) has the configuration file and the rest of the commands.
 
 ## Build and open
 
