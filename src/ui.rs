@@ -508,11 +508,66 @@ pub struct ChatState {
     next_reading: f64,
     transcript: Option<Option<String>>,
     markdown: egui_commonmark::CommonMarkCache,
+    /// ⌘F: what is searched in the console while its bar is open, the
+    /// match it stands on, and whether the bar wants (or has) the keyboard
+    /// and the console has yet to scroll to that match.
+    find: Option<String>,
+    find_at: usize,
+    find_focus: bool,
+    find_focused: bool,
+    find_jump: bool,
+}
+
+/// Where `needle` is in `text`, whatever its case: (start, end) in characters.
+pub(crate) fn find_in(text: &str, needle: &str) -> Vec<(usize, usize)> {
+    let lower = |s: &str| -> Vec<char> { s.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect() };
+    let (hay, needle) = (lower(text), lower(needle));
+    let mut found = vec![];
+    if needle.is_empty() || needle.len() > hay.len() { return found; }
+    let mut at = 0;
+    while at + needle.len() <= hay.len() {
+        if hay[at..at + needle.len()] == needle[..] { found.push((at, at + needle.len())); at += needle.len(); } else { at += 1; }
+    }
+    found
+}
+
+/// A line with its matches painted: yellow, and orange the one stood on
+/// (`marks`: start, end in characters, and whether it is that one).
+pub(crate) fn highlighted(spans: &[Span], marks: &[(usize, usize, bool)]) -> Vec<Span> {
+    let mut out: Vec<Span> = vec![];
+    let mut state_of_last: Option<u8> = None;
+    let mut at = 0;
+    for span in spans {
+        state_of_last = None;
+        for c in span.text.chars() {
+            let state = marks.iter().find(|m| (m.0..m.1).contains(&at)).map(|m| if m.2 { 2 } else { 1 }).unwrap_or(0);
+            if state_of_last != Some(state) {
+                let mut piece = Span { text: String::new(), ..span.clone() };
+                if state > 0 {
+                    piece.bg = Some(if state == 2 { Color32::from_rgb(254, 174, 52) } else { Color32::from_rgb(254, 231, 97) });
+                    piece.fg = Some(Color32::from_rgb(24, 20, 37));
+                    piece.dim = false;
+                }
+                out.push(piece);
+                state_of_last = Some(state);
+            }
+            if let Some(piece) = out.last_mut() { piece.text.push(c); }
+            at += 1;
+        }
+    }
+    let _ = state_of_last;
+    out
+}
+
+/// A line that is only a rule the terminal's width.
+fn is_rule(text: &str) -> bool {
+    let rule = text.trim();
+    rule.chars().count() >= 8 && rule.chars().all(|c| matches!(c, '─' | '━' | '═' | '-' | '╌' | '┄'))
 }
 
 impl ChatState {
     pub fn new(agent_id: &str) -> ChatState {
-        ChatState { agent_id: agent_id.to_string(), draft: String::new(), lines: vec![], note: None, sending: None, choice: None, tail_rx: None, next_tail: 0.0, focus: true, status_seen: String::new(), screen: vec![], codes: vec![], screen_rx: None, next_screen: 0.0, slash: None, slash_choice: 0, cols: 0, last_sent: None, restored: false, shell_open: None, shell_stop: None, changes: None, changes_rx: None, next_changes: 0.0, diff_path: None, diff: vec![], diff_rx: None, pull: None, pull_rx: None, next_pull: 0.0, model: None, model_rx: None, next_model: 0.0, guild_lead: false, reading: vec![], reading_rx: None, next_reading: 0.0, transcript: None, markdown: Default::default() }
+        ChatState { agent_id: agent_id.to_string(), draft: String::new(), lines: vec![], note: None, sending: None, choice: None, tail_rx: None, next_tail: 0.0, focus: true, status_seen: String::new(), screen: vec![], codes: vec![], screen_rx: None, next_screen: 0.0, slash: None, slash_choice: 0, cols: 0, last_sent: None, restored: false, shell_open: None, shell_stop: None, changes: None, changes_rx: None, next_changes: 0.0, diff_path: None, diff: vec![], diff_rx: None, pull: None, pull_rx: None, next_pull: 0.0, model: None, model_rx: None, next_model: 0.0, guild_lead: false, reading: vec![], reading_rx: None, next_reading: 0.0, transcript: None, markdown: Default::default(), find: None, find_at: 0, find_focus: false, find_focused: false, find_jump: false }
     }
 
     /// Send this message now, as if typed in the box: what is left in the
@@ -953,6 +1008,22 @@ fn chat_body(ui: &mut Ui, monitor: &Monitor, agent: &Agent, state: &mut ChatStat
     // and ⏎ (with nothing typed) picks it, as in its own terminal.
     // The "/" menu under the box keeps ↑/↓ for itself.
     let slash_open = !slash_matches(state, agent).is_empty();
+    // ⌘F searches the console: the bar opens over it, ⏎ and ⇧⏎ walk the
+    // matches, esc closes it (and only it: the agent is not interrupted).
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, Key::F)) {
+        if state.find.is_none() { state.find = Some(String::new()); }
+        state.find_focus = true;
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("reading-open"), false));
+    }
+    let mut find_step: i64 = 0;
+    if state.find.is_some() {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            state.find = None;
+            state.focus = true;
+        } else if state.find_focused {
+            find_step = ui.input_mut(|i| if i.consume_key(egui::Modifiers::SHIFT, Key::Enter) { -1 } else if i.consume_key(egui::Modifiers::NONE, Key::Enter) { 1 } else { 0 });
+        }
+    }
     let (up, down, escape) = ui.input_mut(|i| {
         let plain = i.modifiers.is_none() && !slash_open;
         (plain && i.consume_key(egui::Modifiers::NONE, Key::ArrowUp), plain && i.consume_key(egui::Modifiers::NONE, Key::ArrowDown), i.key_pressed(Key::Escape))
@@ -1099,7 +1170,46 @@ fn chat_body(ui: &mut Ui, monitor: &Monitor, agent: &Agent, state: &mut ChatStat
         // The box under the console grows to three rows with what is typed.
         let box_height = input_height(draft_rows(&state.draft, (ui.available_width() / (fs(13.0) * 0.62)) as usize), fs(13.0), true) + 10.0;
         let strip = shells_strip(ui, agent, state, now);
-        let body_height = total - 7.0 * 2.0 - 22.0 - strip - acknowledgement_height - if standalone { 14.0 } else if inline { 0.0 } else { box_height } - if state.note.is_some() { 16.0 } else { 0.0 } - if !standalone && bang_command(&state.draft).is_some() { 24.0 } else { 0.0 };
+        // The search bar over the console, and where what it looks for is.
+        let searchable = !asking && !reading && !state.screen.is_empty();
+        if !searchable { state.find = None; }
+        let mut found: Vec<(usize, usize, usize)> = vec![];
+        let mut find_height = 0.0;
+        if let Some(mut query) = state.find.clone() {
+            for (index, line) in state.screen.iter().enumerate() {
+                if prompt_line == Some(index) { continue; }
+                let text: String = line.iter().map(|s| s.text.as_str()).collect();
+                if is_rule(&text) { continue; }
+                found.extend(find_in(&text, query.trim()).into_iter().map(|(a, b)| (index, a, b)));
+            }
+            if !found.is_empty() {
+                if find_step != 0 { state.find_at = (state.find_at.min(found.len() - 1) as i64 + find_step).rem_euclid(found.len() as i64) as usize; state.find_jump = true; }
+                state.find_at = state.find_at.min(found.len() - 1);
+            }
+            let row = ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                let response = ui.add(egui::TextEdit::singleline(&mut query).id(egui::Id::new(("chat-find", &agent.id))).desired_width(200.0).font(FontId::monospace(fs(11.0))).hint_text(tr("Buscar en el chat…")));
+                if state.find_focus { response.request_focus(); state.find_focus = false; }
+                state.find_focused = response.has_focus();
+                let count = if query.trim().is_empty() { String::new() } else if found.is_empty() { tr("Sin resultados") } else { format!("{}/{}", state.find_at + 1, found.len()) };
+                ui.label(mono(&count, 11.0).color(DIM));
+                let mut step = 0;
+                if flat_button(ui, mono("▲", 11.0).color(Color32::from_gray(200))).on_hover_text(format!("{} (⇧⏎)", tr("Anterior"))).clicked() { step = -1; }
+                if flat_button(ui, mono("▼", 11.0).color(Color32::from_gray(200))).on_hover_text(format!("{} (⏎)", tr("Siguiente"))).clicked() { step = 1; }
+                if step != 0 && !found.is_empty() { state.find_at = (state.find_at as i64 + step).rem_euclid(found.len() as i64) as usize; state.find_jump = true; }
+                if flat_button(ui, mono("x", 12.0).color(Color32::WHITE)).on_hover_text(format!("{} (esc)", tr("Cerrar"))).clicked() { query.clear(); state.find = None; state.focus = true; return; }
+                if state.find.as_deref() != Some(query.as_str()) {
+                    // A new search starts at the newest match, the one nearest the end.
+                    state.find_at = usize::MAX;
+                    state.find_jump = true;
+                    state.find = Some(query);
+                    ui.ctx().request_repaint();
+                }
+            });
+            find_height = row.response.rect.height() + ui.spacing().item_spacing.y;
+        }
+        let (find_at, find_jump) = (state.find_at, std::mem::take(&mut state.find_jump) && !found.is_empty());
+        let body_height = total - find_height - 7.0 * 2.0 - 22.0 - strip - acknowledgement_height - if standalone { 14.0 } else if inline { 0.0 } else { box_height } - if state.note.is_some() { 16.0 } else { 0.0 } - if !standalone && bang_command(&state.draft).is_some() { 24.0 } else { 0.0 };
         Frame::new().fill(alpha(Color32::BLACK, 0.45)).corner_radius(CornerRadius::same(5)).inner_margin(Margin::same(6)).show(ui, |ui| {
             ui.set_min_height(body_height.max(40.0));
             ui.set_max_height(body_height.max(40.0));
@@ -1134,8 +1244,15 @@ fn chat_body(ui: &mut Ui, monitor: &Monitor, agent: &Agent, state: &mut ChatStat
                         }
                         // A rule the terminal's width: drawn to this width instead of wrapping.
                         let text: String = line.iter().map(|s| s.text.as_str()).collect();
-                        let rule = text.trim();
-                        if rule.chars().count() >= 8 && rule.chars().all(|c| matches!(c, '─' | '━' | '═' | '-' | '╌' | '┄')) {
+                        let marks: Vec<(usize, usize, bool)> = found.iter().enumerate().filter(|(_, m)| m.0 == index).map(|(n, m)| (m.1, m.2, n == find_at)).collect();
+                        if !marks.is_empty() {
+                            let top = ui.cursor().top();
+                            console_line(ui, &highlighted(line, &marks), codes.get(index).map(Vec::as_slice).unwrap_or(&[]), size, &agent.cwd);
+                            if find_jump && marks.iter().any(|m| m.2) {
+                                let row = Rect::from_min_max(pos2(ui.min_rect().left(), top), pos2(ui.min_rect().right(), ui.cursor().top()));
+                                ui.scroll_to_rect(row, Some(egui::Align::Center));
+                            }
+                        } else if is_rule(&text) {
                             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), size + 2.0), egui::Sense::hover());
                             let color = line.iter().find_map(|s| s.fg).unwrap_or(Color32::from_gray(100));
                             ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0_f32, color));
@@ -2333,6 +2450,25 @@ fn codex_settings_menu(response: &egui::Response, picked: &mut UsagePick) {
             ui.close_menu();
         }
     });
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+
+    #[test]
+    fn a_search_finds_every_match_whatever_its_case_and_paints_only_those() {
+        assert_eq!(find_in("Error: an error in ERRORS", "error"), [(0, 5), (10, 15), (19, 24)]);
+        assert_eq!(find_in("año Ñandú", "ñ"), [(1, 2), (4, 5)], "positions are characters, not bytes");
+        assert!(find_in("abc", "").is_empty() && find_in("ab", "abc").is_empty());
+        let span = |text: &str| Span { text: text.into(), fg: None, bg: None, bold: false, dim: true, italic: false, underline: false };
+        let line = [span("cargo "), span("test --release")];
+        let painted = highlighted(&line, &[(3, 8, true)]);
+        assert_eq!(painted.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["car", "go ", "te", "st --release"]);
+        assert_eq!(painted.iter().map(|s| s.bg.is_some()).collect::<Vec<_>>(), [false, true, true, false]);
+        assert_eq!(painted.iter().map(|s| s.text.as_str()).collect::<String>(), "cargo test --release", "the text is the same, so a click still copies the right code");
+        assert!(is_rule("──────────") && !is_rule("--") && !is_rule("a ─────────"));
+    }
 }
 
 #[cfg(test)]

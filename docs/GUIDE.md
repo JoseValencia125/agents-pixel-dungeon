@@ -89,6 +89,7 @@ Under the rooms, full screen shows the guild's HP (usage left), closed to one li
 Close or minimize the window to keep monitoring from the menu bar (macOS) or the tray (Linux), where the app's pixel crystal orb marks it; its tooltip counts the agents needing attention. A left click shows or hides the window; the menu has:
 
 - **Show / hide**, **Move back to the corner**, **Always on top** (on by default), **Full screen**, **Open at login** (a LaunchAgent on macOS, an autostart entry on Linux).
+- **Search the chat**: ⌘F (Ctrl+F elsewhere) opens a bar over the agent's console; what you type is highlighted in what the console shows (the last 1000 lines in full screen, the visible screen in the panel), ⏎ and ⇧⏎ walk the matches, esc closes the bar without interrupting the agent. With the reading view open it goes back to the console, which is what it searches.
 - **Console text size**: the agent's terminal at its own size, apart from the panels' text (also **A+** / **A-** in the chat header, or ⌘⇧+ / ⌘⇧- / ⌘⇧0).
 - **Sounds** and **Notifications**, each with per-moment switches.
 - **Text size**.
