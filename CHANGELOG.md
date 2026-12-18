@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0](https://github.com/JoseValencia125/agents-pixel-dungeon/compare/v2.7.0...v2.8.0) (2026-12-18)
+
+
+### Added
+
+* Antigravity (agy) as an agent, in the dungeon and in the guild ([88379d2](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/88379d2a72a314e7384b08242773a3f6b325c4ea))
+* Antigravity (agy) as an agent, in the dungeon and in the guild ([23518b6](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/23518b6ba76c1908dd234766fe59cd376587cc57))
+* **chat:** ⌘F searches the agent's console ([50ecb1d](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/50ecb1dba5b25f40931c435cbdab95f40b3fb297))
+* **chat:** ⌘F searches the agent's console ([78a320f](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/78a320f7afcef1af8fdd91174187a177eb5bc9b4))
+* close a summoned agent's workspace once it is left empty ([8aa98b7](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/8aa98b7d6523ea23a61c600e1dd785c4ca18c2df))
+
+
+### Fixed
+
+* **chat:** read Antigravity's questions as menus ([b480ff5](https://github.com/JoseValencia125/agents-pixel-dungeon/commit/b480ff5a1e30e3b5881acd2817a28e9072ac2acb))
+
 ## [2.7.0](https://github.com/JoseValencia125/agents-pixel-dungeon/compare/v2.6.0...v2.7.0) (2026-12-09)
 
 
