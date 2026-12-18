@@ -30,6 +30,8 @@ pub struct Prefs {
     pub create_trust_all: bool,
     /// Open Herdr in a terminal when the app starts and its server is down.
     pub open_herdr_at_start: bool,
+    /// Close the workspace opened for a summoned agent once it left and only its shell is there.
+    pub close_empty_rooms: bool,
     /// Text size in the panels, as a factor (1.0 = normal).
     pub text_scale: f32,
     /// Text size of the console (the agent's terminal), its own factor.
@@ -84,6 +86,7 @@ impl Default for Prefs {
             create_folder: String::new(),
             create_trust_all: false,
             open_herdr_at_start: false,
+            close_empty_rooms: true,
             text_scale: 1.0,
             console_scale: 1.0,
             kiro_plan: 0,

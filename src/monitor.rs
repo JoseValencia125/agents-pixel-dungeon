@@ -49,7 +49,9 @@ enum Inbox {
     Sessions(Vec<HerdrSession>),
     Log(GuildEvent),
     Acknowledged(u64),
-    Created { failure: Option<String>, waiting: Option<(String, String, String, String)>, log: Option<GuildEvent> },
+    Created { failure: Option<String>, waiting: Option<(String, String, String, String)>, log: Option<GuildEvent>, room: Option<(String, String, String)> },
+    /// A summoned room was looked at: closed (true) or no longer ours to close.
+    Room { session: String, workspace: String, label: String, closed: bool },
 }
 
 struct PendingPrompt {
@@ -117,6 +119,10 @@ pub struct Monitor {
     connecting: bool,
     streams_made: u64,
     pending_prompts: Vec<PendingPrompt>,
+    /// The workspaces this app opened for the agents it summoned.
+    rooms: crate::summoned::Rooms,
+    /// Close such a workspace once its agent left and only the shell is there.
+    pub close_empty_rooms: bool,
 }
 
 /// Snapshots double as a reconciliation while the stream is live.
@@ -167,10 +173,17 @@ impl Monitor {
             connecting: false,
             streams_made: 0,
             pending_prompts: vec![],
+            rooms: Default::default(),
+            close_empty_rooms: true,
         }
     }
 
     /// Called by background threads when they have something for `poll`.
+    /// Where the list of summoned rooms is kept between launches.
+    pub fn set_rooms_file(&mut self, path: std::path::PathBuf) {
+        self.rooms = crate::summoned::Rooms::load(path);
+    }
+
     pub fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.wake = wake;
     }
@@ -450,7 +463,15 @@ impl Monitor {
                         self.refresh();
                     }
                 }
-                Inbox::Created { failure, waiting, log } => {
+                Inbox::Room { session, workspace, label, closed } => {
+                    self.rooms.forget(&session, &workspace);
+                    if closed {
+                        self.log(trf("{} · su sala quedó vacía y se cerró", &[&label]), "left");
+                        self.needs_snapshot = true;
+                    }
+                }
+                Inbox::Created { failure, waiting, log, room } => {
+                    if let Some((workspace, pane, label)) = room { self.rooms.add(&self.session.clone(), &workspace, &pane, &label); }
                     if let Some(log) = log { self.events.insert(0, log); self.events.truncate(40); }
                     if let Some((pane, name, project, text)) = waiting {
                         self.log(trf("{} espera tu respuesta; su prompt se enviará cuando esté listo.", &[&project]), "blocked");
@@ -469,6 +490,7 @@ impl Monitor {
             self.next_refresh = Instant::now() + Duration::from_secs(1);
             self.refresh();
             self.check_pending_prompts();
+            self.sweep_rooms();
         }
         if self.changed { touched = true; }
         touched
@@ -867,6 +889,7 @@ impl Monitor {
         let wake = self.wake.clone();
         std::thread::spawn(move || {
             let mut waiting_pane: Option<String> = None; // started, but stopped at a startup question
+            let made: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None); // the workspace and pane it runs in
             let failure: Option<String> = if demo {
                 None
             } else {
@@ -876,7 +899,11 @@ impl Monitor {
                     }
                     let created = run_herdr(&["workspace", "create", "--cwd", &path, "--label", &label, "--no-focus"], &session, Duration::from_secs(8))?;
                     let pane = root_pane(&created).ok_or_else(|| MonitorError::Message(tr("Herdr no devolvió el panel nuevo.")))?;
-                    match start_agent(&session, &name, &kind, &pane, trust_all) {
+                    let started = start_agent(&session, &name, &kind, &pane, trust_all);
+                    if started.as_ref().map_or_else(|e| e.code() == Some("agent_not_ready"), |_| true) {
+                        if let (Some(workspace), Ok(mut made)) = (created_workspace(&created), made.lock()) { *made = Some((workspace, pane.clone())); }
+                    }
+                    match started {
                         Ok(_) => {}
                         Err(e) if e.code() == Some("agent_not_ready") => waiting_pane = Some(pane.clone()),
                         Err(e) => {
@@ -912,11 +939,29 @@ impl Monitor {
             };
             let log = failure.is_none().then(|| GuildEvent::new(trf("Invocaste a {} en {}", &[&kind, &label]), "joined"));
             let waiting = waiting_pane.map(|pane| (pane, name.clone(), label.clone(), text.clone()));
-            let _ = sender.send(Inbox::Created { failure: failure.clone(), waiting, log });
+            let room = if failure.is_none() { made.lock().ok().and_then(|m| m.clone()).map(|(w, p)| (w, p, label.clone())) } else { None };
+            let _ = sender.send(Inbox::Created { failure: failure.clone(), waiting, log, room });
             let _ = tx.send(failure);
             wake();
         });
         rx
+    }
+
+    /// Close the rooms this app opened whose agent left a while ago, if a
+    /// lone shell is all that is in them (see `summoned`). Herdr is asked
+    /// off the UI thread, and only about rooms that are due.
+    fn sweep_rooms(&mut self) {
+        if self.demo || !self.close_empty_rooms || self.herdr != HerdrState::Up || self.last_snapshot.is_none() { return; }
+        let live: Vec<&str> = self.base.iter().map(|a| a.id.as_str()).collect();
+        for room in self.rooms.due(&self.session, &live, Instant::now()) {
+            let sender = self.outbox.clone();
+            let wake = self.wake.clone();
+            std::thread::spawn(move || {
+                let Some(closed) = close_if_empty(&room.session, &room.workspace, &room.pane) else { return };
+                let _ = sender.send(Inbox::Room { session: room.session, workspace: room.workspace, label: room.label, closed });
+                wake();
+            });
+        }
     }
 
     /// A new agent stopped at a startup question (trusting the folder, a
@@ -1016,6 +1061,32 @@ impl Monitor {
     }
 }
 
+/// Look at a room whose agent left and close it if only its shell is
+/// there. Some(true): closed. Some(false): gone already, or grown into the
+/// user's own, so no longer tracked. None: something runs in it, or Herdr
+/// did not answer; it is looked at again later.
+fn close_if_empty(session: &str, workspace: &str, pane: &str) -> Option<bool> {
+    use crate::summoned::Verdict;
+    let info = match run_herdr(&["workspace", "get", workspace], session, Duration::from_secs(4)) {
+        Ok(out) => serde_json::from_slice::<serde_json::Value>(&out).ok()?,
+        Err(e) if e.code() == Some("workspace_not_found") => return Some(false),
+        Err(_) => return None,
+    };
+    let count = |key: &str| info["result"]["workspace"][key].as_u64();
+    let out = match run_herdr(&["pane", "process-info", "--pane", pane], session, Duration::from_secs(4)) {
+        Ok(out) => out,
+        Err(e) if e.code() == Some("pane_not_found") => return Some(false),
+        Err(_) => return None,
+    };
+    let processes: serde_json::Value = serde_json::from_slice(&out).ok()?;
+    let names: Vec<String> = processes["result"]["process_info"]["foreground_processes"].as_array()?.iter().filter_map(|p| p["name"].as_str().map(str::to_string)).collect();
+    match crate::summoned::verdict(count("pane_count")?, count("tab_count")?, &names) {
+        Verdict::Forget => Some(false),
+        Verdict::Wait => None,
+        Verdict::Close => run_herdr(&["workspace", "close", workspace], session, Duration::from_secs(4)).ok().map(|_| true),
+    }
+}
+
 /// The visible text of a pane, or nothing if Herdr does not answer.
 /// The name of the process in a pane's foreground, as Herdr reports it.
 fn pane_process(session: &str, pane: &str) -> Option<String> {
@@ -1099,6 +1170,32 @@ mod tests {
         let monitor = Monitor::new(session.into(), StatusFilter::All);
         let result = monitor.restart(&agent).recv_timeout(Duration::from_secs(120));
         eprintln!("restart: {result:?}; before {:?}", agent.session);
+    }
+
+    /// Against a real Herdr session kept for tests (HPD_LAB_SESSION): a
+    /// room with a lone shell is closed, one where something runs is left.
+    #[test]
+    #[ignore]
+    fn an_empty_room_is_closed_and_a_busy_one_is_left() {
+        let session = std::env::var("HPD_LAB_SESSION").expect("HPD_LAB_SESSION");
+        let folder = std::env::temp_dir().to_string_lossy().to_string();
+        let open = || {
+            let created = run_herdr(&["workspace", "create", "--cwd", &folder, "--label", "lab", "--no-focus"], &session, Duration::from_secs(8)).unwrap();
+            (created_workspace(&created).unwrap(), root_pane(&created).unwrap())
+        };
+        let (empty, empty_pane) = open();
+        let (busy, busy_pane) = open();
+        std::thread::sleep(Duration::from_secs(3));
+        run_herdr(&["pane", "send-text", &busy_pane, "sleep 300"], &session, Duration::from_secs(4)).unwrap();
+        run_herdr(&["pane", "send-keys", &busy_pane, "enter"], &session, Duration::from_secs(4)).unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(close_if_empty(&session, &busy, &busy_pane), None);
+        assert!(run_herdr(&["workspace", "get", &busy], &session, Duration::from_secs(4)).is_ok());
+        assert_eq!(close_if_empty(&session, &empty, &empty_pane), Some(true));
+        assert!(run_herdr(&["workspace", "get", &empty], &session, Duration::from_secs(4)).is_err());
+        // Closed by somebody else meanwhile: nothing left to track.
+        assert_eq!(close_if_empty(&session, &empty, &empty_pane), Some(false));
+        let _ = run_herdr(&["workspace", "close", &busy], &session, Duration::from_secs(4));
     }
 
     #[test]
