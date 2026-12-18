@@ -34,6 +34,7 @@ pub enum TrayAction {
     Guild,
     OpenHerdr,
     OpenAtStart,
+    CloseEmptyRooms,
     TextBigger,
     TextSmaller,
     TextNormal,
@@ -63,6 +64,7 @@ pub struct MenuState {
     pub demo: bool,
     pub attention: usize,
     pub open_at_start: bool,
+    pub close_empty: bool,
     pub text_scale: f32,
     pub console_scale: f32,
     pub room_size: String,
@@ -164,6 +166,8 @@ fn build_menu(state: &MenuState) -> (Menu, HashMap<MenuId, TrayAction>) {
     let open_at_start = check(&tr("Abrir Herdr al iniciar"), true, state.open_at_start);
     add(&open_herdr, TrayAction::OpenHerdr);
     add(&open_at_start, TrayAction::OpenAtStart);
+    let close_empty = check(&tr("Cerrar la sala cuando su agente termina"), true, state.close_empty);
+    add(&close_empty, TrayAction::CloseEmptyRooms);
 
     let text = Submenu::new(tr("Tamaño del texto"), true);
     let bigger = item(&tr("Más grande"));
@@ -193,7 +197,7 @@ fn build_menu(state: &MenuState) -> (Menu, HashMap<MenuId, TrayAction>) {
 
     let about = item(&tr("Acerca de Agents Pixel Dungeon"));
     let quit = item(&tr("Salir"));
-    let _ = menu.append_items(&[&sounds, &notify, &text, &console, &rooms, &PredefinedMenuItem::separator(), &board, &studio, &sessions, &open_herdr, &open_at_start, &PredefinedMenuItem::separator(), &about, &quit]);
+    let _ = menu.append_items(&[&sounds, &notify, &text, &console, &rooms, &PredefinedMenuItem::separator(), &board, &studio, &sessions, &open_herdr, &open_at_start, &close_empty, &PredefinedMenuItem::separator(), &about, &quit]);
     add(&about, TrayAction::About);
     add(&quit, TrayAction::Quit);
     (menu, actions)

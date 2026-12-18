@@ -48,6 +48,8 @@ Opening a chat while the widget is one room wide widens it to two rooms until th
 
 The **+** button (top-right on hover, and in the bar under the rooms) opens a panel under the rooms: pick a harness (claude, codex, gemini, agy — Antigravity —, kiro, opencode, cursor, copilot, amp), a folder — one your agents already work in, or any other — and an optional first prompt, then **Summon** (⌘⏎ / Ctrl+Enter). Herdr creates a workspace in that folder (`herdr workspace create`), starts the agent in its shell (`herdr agent start`) and sends the prompt (`herdr agent prompt`). If the agent stops at a startup question (trusting the folder, a login…), its chat opens so you can answer, and the prompt is sent once it is ready. The harness and folder are remembered; ★ next to the folder stars it, and starred folders come first in the list.
 
+A workspace opened this way is closed again once its agent has left: a minute after it is gone, if the workspace still has one tab and one pane and nothing but the shell runs in it (`herdr workspace close`). Start something in that shell, or add a pane or tab, and it stays; workspaces you opened yourself are never touched. The menu's **Close the room when its agent leaves** turns this off. Left open, they pile up, and Herdr restores every one of them, shell included, each time its server starts.
+
 ## Sounds and notifications
 
 A soft two-note chime plays when an agent needs help and a gentle rising one when it finishes (bell-like tones synthesized in the app). Turn either off, mute everything, or hear them with **Play the sounds**, from the widget or the menu.
@@ -95,6 +97,7 @@ Close or minimize the window to keep monitoring from the menu bar (macOS) or the
 - **Text size**.
 - **Herdr session**: Herdr's sessions (`herdr session list`), to switch which one the dungeon watches — agents, log and selection start over — remembered; `HERDR_SESSION` still overrides it at launch. **Demo** shows fictional agents without Herdr; live mode never inserts fictional agents.
 - **Open Herdr** and **Open Herdr at startup** (see below).
+- **Close the room when its agent leaves**: on by default (see *Summon an agent*).
 
 The widget reopens where you left it, at the size you gave it, and remembers sounds, notifications, the session, the state filter and the text size, in `settings.json` under `~/Library/Application Support/agents-pixel-dungeon` (macOS) or `~/.config/agents-pixel-dungeon` (Linux).
 

@@ -27,6 +27,7 @@ mod scene;
 mod selftest;
 mod shells;
 mod standalone;
+mod summoned;
 mod terminal;
 mod tray;
 mod ui;
@@ -289,6 +290,8 @@ impl App {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
         let mut monitor = Monitor::new(session, StatusFilter::from_raw(&prefs.filter));
         monitor.set_wake(wake.clone());
+        monitor.close_empty_rooms = prefs.close_empty_rooms;
+        if let Some(dir) = prefs.path.as_ref().and_then(|p| p.parent()) { monitor.set_rooms_file(dir.join("summoned-rooms.json")); }
         if demo { monitor.demo = true; }
         let mut guild = guild_view::GuildView::new(wake.clone());
         guild.set_demo(demo);
@@ -326,7 +329,7 @@ impl App {
             notifier: Notifier::new(),
             scene,
             assets: Assets::new(&cc.egui_ctx),
-            tray: Tray::new(&MenuState { sounds: true, sound_help: true, sound_done: true, notify: true, notify_help: true, notify_done: false, on_top: true, fullscreen: false, login: false, sessions: vec![], session: String::new(), demo: false, attention: 0, open_at_start: false, text_scale: 1.0, console_scale: 1.0, room_size: String::new() }, wake),
+            tray: Tray::new(&MenuState { sounds: true, sound_help: true, sound_done: true, notify: true, notify_help: true, notify_done: false, on_top: true, fullscreen: false, login: false, sessions: vec![], session: String::new(), demo: false, attention: 0, open_at_start: false, close_empty: true, text_scale: 1.0, console_scale: 1.0, room_size: String::new() }, wake),
             chat: None,
             compose: ComposeState::default(),
             hud: HudState::default(),
@@ -394,6 +397,7 @@ impl App {
             demo: self.monitor.demo,
             attention: self.monitor.agents.iter().filter(|a| a.status == "blocked").count(),
             open_at_start: self.prefs.open_herdr_at_start,
+            close_empty: self.prefs.close_empty_rooms,
             text_scale: self.prefs.text_scale,
             console_scale: self.prefs.console_scale,
             room_size: self.prefs.room_size.clone(),
@@ -713,6 +717,7 @@ impl App {
             TrayAction::QuestBoard => self.show_board = !self.show_board,
             TrayAction::Guild => self.show_studio = !self.show_studio,
             TrayAction::OpenHerdr => self.open_herdr(),
+            TrayAction::CloseEmptyRooms => { self.prefs.close_empty_rooms = !self.prefs.close_empty_rooms; self.monitor.close_empty_rooms = self.prefs.close_empty_rooms; self.prefs.save(); }
             TrayAction::OpenAtStart => { self.prefs.open_herdr_at_start = !self.prefs.open_herdr_at_start; self.prefs.save(); }
             TrayAction::TextBigger => self.set_text_scale(self.prefs.text_scale + 0.1),
             TrayAction::TextSmaller => self.set_text_scale(self.prefs.text_scale - 0.1),
