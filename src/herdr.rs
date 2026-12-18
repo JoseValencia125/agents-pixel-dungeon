@@ -1623,16 +1623,20 @@ pub fn wrapped_shell(process: &str) -> Option<String> {
 /// cancel"; Kiro's "↑↓ to navigate · ↵ to select" and "esc to close · Enter
 /// to see more options"; Codex's "enter select · esc back" and "Press enter
 /// to confirm or esc to cancel"; Cursor's "Use arrow keys to navigate,
-/// Enter to select, or press the key shown"), in any case.
+/// Enter to select, or press the key shown"; Antigravity's "↑/↓ Navigate ·
+/// enter Select · esc Skip", "… · tab Amend · …" and "… · enter Confirm"),
+/// in any case.
 pub fn is_menu_footer(trimmed: &str) -> bool {
     let lower = trimmed.to_lowercase();
-    ["enter to confirm", "enter to select", "esc to cancel", "enter to continue", "↑↓ to navigate", "↑/↓ to navigate", "↵ to select", "enter to see more options", "enter select · esc", "use arrow keys to navigate", "press the key shown"].iter().any(|s| lower.contains(s))
+    ["enter to confirm", "enter to select", "esc to cancel", "enter to continue", "↑↓ to navigate", "↑/↓ to navigate", "↵ to select", "enter to see more options", "enter select · esc", "use arrow keys to navigate", "press the key shown", "↑/↓ navigate"].iter().any(|s| lower.contains(s))
 }
 
 /// What a terminal points at its highlighted option with: ❯ (Claude Code,
 /// Kiro), › (Codex, which also marks its prompt and past messages so),
-/// → (Cursor's command approval) or ▶ (Cursor's workspace trust).
-const MARKERS: [char; 4] = ['❯', '›', '→', '▶'];
+/// → (Cursor's command approval), ▶ (Cursor's workspace trust) or a plain
+/// > (Antigravity, which a quoted line of a message starts with too: it
+/// only counts above a menu's footer).
+const MARKERS: [char; 5] = ['❯', '›', '→', '▶', '>'];
 
 /// Markers that only ever point at a menu's option, never at a prompt or
 /// a past message, so a menu is read from them without a footer.
@@ -1641,7 +1645,10 @@ const MENU_ONLY_MARKERS: [char; 3] = ['❯', '→', '▶'];
 /// The text after a leading highlight marker, if the line starts with one.
 fn after_marker(trimmed: &str) -> Option<&str> {
     let first = trimmed.chars().next().filter(|c| MARKERS.contains(c))?;
-    Some(trimmed[first.len_utf8()..].trim_start())
+    let rest = &trimmed[first.len_utf8()..];
+    // "> 1. Yes" points; ">1" or ">>" is something else.
+    if first == '>' && !rest.is_empty() && !rest.starts_with([' ', '\u{a0}']) { return None; }
+    Some(rest.trim_start())
 }
 
 impl MenuOptions {
@@ -1699,6 +1706,9 @@ impl MenuOptions {
                 menu.options.clear();
                 menu.highlighted = None;
             }
+            // A plain > points at an option only in a menu, which has its
+            // footer below; elsewhere it quotes a numbered line of a message.
+            let marked = marked && (!trimmed.starts_with('>') || lines[i + 1..].iter().any(|l| is_menu_footer(l.trim())));
             if marked { menu.highlighted = Some(menu.options.len()); }
             menu.options.push(MenuOption { number, text: trimmed[consumed..].to_string(), line: i });
             // An option's text the terminal wrapped goes on, indented past its
@@ -1708,7 +1718,10 @@ impl MenuOptions {
             let mut previous = line.chars().count();
             for next in &lines[i + 1..] {
                 let lead = next.len() - next.trim_start().len();
-                if lead <= indent + 2 || option_prefix(next.trim()).is_some() || is_menu_footer(next.trim()) { break; }
+                // Antigravity wraps an option's text back to the left edge,
+                // left of where its options start.
+                let flush = lead == 0 && !next.trim().is_empty() && (indent > 0 || trimmed.starts_with('>'));
+                if (lead <= indent + 2 && !flush) || option_prefix(next.trim()).is_some() || is_menu_footer(next.trim()) { break; }
                 let word = next.split_whitespace().next().map_or(0, |w| w.chars().count());
                 if previous + 1 + word <= width { break; }
                 let text = &mut menu.options.last_mut().unwrap().text;
@@ -1807,7 +1820,9 @@ pub fn meaningful_lines(text: &str) -> Vec<String> {
         let option = option_prefix(trimmed).is_some();
         let status = ["✻", "✳", "✢", "✽", "✶", "※"].iter().any(|s| trimmed.starts_with(s));
         let footer = ["⏵", "▶▶", "►", "⏸"].iter().any(|s| trimmed.starts_with(s))
-            || ["? for shortcuts", "shift+tab to cycle", "esc to interrupt", "← for agents"].iter().any(|s| trimmed.contains(s));
+            || ["? for shortcuts", "shift+tab to cycle", "esc to interrupt", "← for agents"].iter().any(|s| trimmed.contains(s))
+            // Antigravity's status row under a dialog: "esc to cancel      auto · Gemini 4 Neon · high".
+            || (trimmed.starts_with("esc to cancel  ") && trimmed.contains(" · "));
         if status { skipping = true; continue; }
         let in_menu = menu_end.map(|end| index < end).unwrap_or(false);
         if footer || (trimmed.starts_with('❯') && !option && !in_menu) { continue; }

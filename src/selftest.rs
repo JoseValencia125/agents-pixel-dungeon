@@ -252,6 +252,44 @@ pub fn run() {
     let menu = MenuOptions::new(&cursor_trust);
     assert_eq!((menu.options.len(), menu.highlighted, menu.options[1].text.as_str()), (2, Some(0), "[q] Quit"), "Cursor's trust dialog not read as a menu: {menu:?}");
     assert!(is_menu_footer("Use arrow keys to navigate, Enter to select, or press the key shown"), "Cursor's menu footer not recognised");
+    // Antigravity points with a plain > and wraps a long option back to the
+    // left edge; its footers are "↑/↓ Navigate · …", over a status row.
+    let agy_ask = [
+        "  Tell me these two decisions so I can write the plan:",
+        "",
+        "? What should be kept of the open answers?",
+        "? Do we also anonymise what is already stored?",
+        "",
+        "Question",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "",
+        "Question 1/2: What should be kept of the open answers?",
+        "",
+        "> 1. (Recommended) Keep only the closed segments (age group, gender, occupation,",
+        "reason, scores) and never store the raw free text",
+        "  2. Keep the free text after the local redactor (it drops ids, emails and phone",
+        "numbers, but cannot promise names)",
+        "  3. Write-in...",
+        "",
+        "  ↑/↓ Navigate · → Next · enter Select · esc Skip",
+        "esc to cancel                                         auto · Gemini 4 Neon · high",
+    ].join("\n");
+    let rows = crate::herdr::blocked_rows(&agy_ask);
+    let menu = MenuOptions::new(&rows);
+    assert_eq!(rows.first().map(String::as_str), Some("Question 1/2: What should be kept of the open answers?"), "Antigravity's question does not start at its rule: {rows:?}");
+    assert!(!rows.iter().any(|r| r.contains("Gemini 4 Neon")), "Antigravity's status row shown as part of its question: {rows:?}");
+    assert_eq!((menu.options.len(), menu.highlighted), (3, Some(0)), "Antigravity's question not read as a menu: {menu:?}");
+    assert_eq!(menu.options[0].text, "(Recommended) Keep only the closed segments (age group, gender, occupation, reason, scores) and never store the raw free text", "Antigravity's wrapped option cut short");
+    assert_eq!(menu.options[1].text, "Keep the free text after the local redactor (it drops ids, emails and phone numbers, but cannot promise names)", "Antigravity's wrapped option cut short");
+    assert_eq!((menu.options[2].text.as_str(), menu.keys_choosing(1)), ("Write-in...", vec!["down".to_string(), "enter".to_string()]));
+    let agy_screen = crate::ansi::parse(&agy_ask);
+    assert_eq!((crate::ui::prompt_line(&agy_screen), crate::ui::picker_open(&agy_screen)), (None, true), "Antigravity's question not seen as a picker, so arrows would not reach it");
+    for footer in ["↑/↓ Navigate · tab Amend · ctrl+g edit/expand command", "↑/↓ Navigate · enter Confirm", "↑/↓ Navigate · enter Select · esc Skip"] {
+        assert!(is_menu_footer(footer), "Antigravity's footer not recognised: {footer}");
+    }
+    // A quoted numbered line of a message is not a highlighted option.
+    let quoted: Vec<String> = ["As the doc says:", "> 1. Install it", "> 2. Run it"].iter().map(|s| s.to_string()).collect();
+    assert!(!MenuOptions::new(&quoted).is_menu(), "A quoted list taken for a menu");
     // Cursor's /model picker: → with two spaces before the highlighted model, a filter line, a footer.
     let cursor_models = crate::ansi::parse(" Available models                                   Max mode: OFF\n Filter: \n →  Auto\n    Grok 4.7                 256K High Fast\n    Composer 2.5             Fast\n    Claude Opus 5.5          300K Medium\n 1-10 of 44\n Type to filter • Enter to select • Tab to edit");
     assert_eq!((crate::ui::prompt_line(&cursor_models), crate::ui::picker_open(&cursor_models)), (None, true), "Cursor's /model picker not seen as a picker");
