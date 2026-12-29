@@ -16,7 +16,7 @@ use super::*;
 use crate::domain::{HarnessId, HarnessKind, ModelOption, PermissionOption};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Sender};
@@ -134,20 +134,77 @@ pub fn v3_credits(home: &Path, workspace: Option<&str>, month: Option<&str>) -> 
             let inside = meta.get("workspacePaths").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).any(|p| Path::new(p).starts_with(folder));
             if !inside { continue; }
         }
-        let Ok(text) = std::fs::read_to_string(dir.join("messages.jsonl")) else { continue };
-        for line in text.lines().filter(|l| l.contains("\"usage_summary\"")) {
-            let Ok(m) = serde_json::from_str::<Value>(line) else { continue };
-            if let Some(month) = month {
-                let at = m.get("timestamp").and_then(Value::as_str).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
-                if at.map(|t| t.with_timezone(&chrono::Local).format("%Y-%m").to_string() != month).unwrap_or(true) { continue; }
-            }
-            let used: f64 = m.pointer("/payload/promptTurnSummaries").and_then(Value::as_array).into_iter().flatten()
-                .filter_map(|s| s.get("usage").and_then(Value::as_f64)).sum();
-            total.0 += used;
+        for turn in kiro_turns(&dir.join("messages.jsonl"), month) {
+            if month.is_some() && turn.month.as_deref() != month { continue; }
+            total.0 += turn.used;
             total.1 += 1;
         }
     }
     total
+}
+
+/// One turn's spend, and the month it ended in (local time).
+#[derive(Clone)]
+struct KiroTurn {
+    month: Option<String>,
+    used: f64,
+}
+
+/// What was read of a session's `messages.jsonl`, up to byte `read`.
+#[derive(Clone)]
+struct KiroLog {
+    modified: std::time::SystemTime,
+    size: u64,
+    read: u64,
+    turns: Vec<KiroTurn>,
+}
+
+static KIRO_LOGS: Mutex<Option<HashMap<PathBuf, KiroLog>>> = Mutex::new(None);
+
+/// The turns a `messages.jsonl` reports. These logs reach hundreds of MB and
+/// the usage meter asks every 30 s, so they are read line by line, only when
+/// they changed and only what was appended. A log last written before `month`
+/// has no turn of it and is not opened.
+fn kiro_turns(path: &Path, month: Option<&str>) -> Vec<KiroTurn> {
+    let Ok(meta) = std::fs::metadata(path) else { return vec![] };
+    let Ok(modified) = meta.modified() else { return vec![] };
+    let written = chrono::DateTime::<chrono::Local>::from(modified).format("%Y-%m").to_string();
+    if month.is_some_and(|m| written.as_str() < m) { return vec![]; }
+    let known = KIRO_LOGS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|logs| logs.get(path).cloned());
+    let mut log = match known {
+        Some(log) if log.modified == modified && log.size == meta.len() => return log.turns,
+        // It grew: go on from where it was left. Otherwise it was rewritten.
+        Some(log) if meta.len() > log.size => log,
+        _ => KiroLog { modified, size: 0, read: 0, turns: vec![] },
+    };
+    if read_kiro_turns(path, &mut log).is_err() { return log.turns; }
+    log.modified = modified;
+    log.size = meta.len();
+    let turns = log.turns.clone();
+    KIRO_LOGS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(path.to_path_buf(), log);
+    turns
+}
+
+fn read_kiro_turns(path: &Path, log: &mut KiroLog) -> std::io::Result<()> {
+    let mut file = std::fs::File::open(path)?;
+    file.seek(SeekFrom::Start(log.read))?;
+    let mut reader = BufReader::with_capacity(256 * 1024, file);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let n = reader.read_until(b'\n', &mut line)?;
+        if n == 0 { return Ok(()); }
+        let row = std::str::from_utf8(&line).ok().filter(|l| l.contains("\"usage_summary\"")).and_then(|l| serde_json::from_str::<Value>(l).ok());
+        // A last line still being written is read again once it is whole.
+        if row.is_none() && line.last() != Some(&b'\n') { return Ok(()); }
+        log.read += n as u64;
+        let Some(row) = row else { continue };
+        let month = row.get("timestamp").and_then(Value::as_str).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m").to_string());
+        let used = row.pointer("/payload/promptTurnSummaries").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|s| s.get("usage").and_then(Value::as_f64)).sum();
+        log.turns.push(KiroTurn { month, used });
+    }
 }
 
 fn find_binary(variable: &str, name: &str) -> PathBuf {
@@ -748,6 +805,19 @@ for line in sys.stdin:
         assert_eq!(v3_credits(&home, Some("/wt/a1"), None), (6.0, 2));
         assert_eq!(v3_credits(&home, Some("/wt/a1"), Some("2026-10")), (1.5, 1));
         assert_eq!(v3_credits(&home, None, Some("2026-10")), (4.0, 2));
+        // Read again: a turn half written waits, and counts once when whole.
+        let log = home.join(".kiro/sessions/h2/sess_b/messages.jsonl");
+        let append = |text: &str| std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(text.as_bytes()).unwrap();
+        let next = turn("2026-10-10T12:00:00Z", 3.0);
+        append(&format!("\n{}", &next[..40]));
+        assert_eq!(v3_credits(&home, None, Some("2026-10")), (4.0, 2));
+        append(&format!("{}\n", &next[40..]));
+        assert_eq!(v3_credits(&home, None, Some("2026-10")), (7.5, 3));
+        // Rewritten shorter: counted from the start.
+        std::fs::write(&log, turn("2026-10-11T12:00:00Z", 1.0)).unwrap();
+        assert_eq!(v3_credits(&home, None, Some("2026-10")), (3.0, 2));
+        // Nothing written since the month began: nothing to count.
+        assert_eq!(v3_credits(&home, None, Some("2999-01")), (0.0, 0));
         let _ = std::fs::remove_dir_all(&home);
     }
 
